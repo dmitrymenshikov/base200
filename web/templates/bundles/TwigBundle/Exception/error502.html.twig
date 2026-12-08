@@ -1,0 +1,4 @@
+{% extends 'bundles/TwigBundle/Exception/error.html.twig' %}
+{% block code %}502{% endblock %}
+{% block heading %}Панель временно недоступна{% endblock %}
+{% block message %}Веб-сервер не получил ответ от PHP-FPM панели. Подождите несколько секунд и обновите страницу. Если ошибка повторяется, администратору нужно проверить <code>systemctl status php8.4-fpm</code> и журнал <code>/var/log/base200/web/prod.log</code>.{% endblock %}

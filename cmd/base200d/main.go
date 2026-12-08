@@ -1,0 +1,204 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/dmitrymenshikov/base200/internal/api"
+	"github.com/dmitrymenshikov/base200/internal/backups"
+	"github.com/dmitrymenshikov/base200/internal/build"
+	"github.com/dmitrymenshikov/base200/internal/config"
+	"github.com/dmitrymenshikov/base200/internal/helper"
+	"github.com/dmitrymenshikov/base200/internal/jobs"
+	"github.com/dmitrymenshikov/base200/internal/logging"
+	"github.com/dmitrymenshikov/base200/internal/metrics"
+	"github.com/dmitrymenshikov/base200/internal/phpversions"
+	"github.com/dmitrymenshikov/base200/internal/services"
+	"github.com/dmitrymenshikov/base200/internal/sites"
+	"github.com/dmitrymenshikov/base200/internal/siteusage"
+	"github.com/dmitrymenshikov/base200/internal/store"
+	"github.com/dmitrymenshikov/base200/internal/tools"
+)
+
+func main() {
+	path := flag.String("config", config.DefaultPath, "configuration file")
+	showVersion := flag.Bool("version", false, "print version")
+	flag.Parse()
+	if *showVersion || flag.Arg(0) == "version" {
+		fmt.Println(build.Full())
+		return
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		logging.Fatalf("load config: %v", err)
+	}
+	var log *slog.Logger
+	log, err = logging.Setup(cfg.LogDir, "daemon", cfg.LogLevel)
+	if err != nil {
+		logging.Fatalf("setup logging: %v", err)
+	}
+	st, err := store.Open(cfg.DBPath)
+	if err != nil {
+		log.Error("open database", "error", err)
+		logging.Fatalf("open database: %v", err)
+	}
+	defer st.Close()
+
+	if recovered, err := st.RecoverRunningJobs(context.Background()); err != nil {
+		log.Warn("recover interrupted jobs", "error", err)
+	} else if recovered > 0 {
+		log.Warn("marked interrupted jobs as failed", "count", recovered)
+	}
+
+	// Idempotent: system presets are seeded on every start and after updates.
+	if inserted, flagged, err := sites.SeedPresets(context.Background(), st); err != nil {
+		logging.Fatalf("seed presets: %v", err)
+	} else if inserted > 0 || flagged > 0 {
+		log.Info("system presets updated", "inserted", inserted, "updates_available", flagged)
+	}
+	actualDefault, err := phpversions.Seed(context.Background(), st, cfg.PHPDefault)
+	if err != nil {
+		logging.Fatalf("seed php registry: %v", err)
+	}
+	if err := services.Seed(context.Background(), st); err != nil {
+		logging.Fatalf("seed services: %v", err)
+	}
+	if actualDefault != "" && actualDefault != cfg.PHPDefault {
+		log.Warn("configured PHP default is not installed; using an installed version",
+			"configured", cfg.PHPDefault, "actual", actualDefault)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	hc := helper.NewClient(cfg.HelperSocket)
+	jm := jobs.New(st, log)
+	jm.Register("system.echo", func(ctx context.Context, payload string) (string, error) {
+		return payload, nil
+	})
+	// Reloading php-fpm from an HTTP request would kill the very worker that
+	// serves the panel. The daemon performs the reload asynchronously instead.
+	jm.Register("php.fpm.reload", func(ctx context.Context, payload string) (string, error) {
+		var req struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal([]byte(payload), &req); err != nil {
+			return "", err
+		}
+		if err := hc.PHPFPMReload(req.Version); err != nil {
+			return "", err
+		}
+		return "php-fpm " + req.Version + " reloaded", nil
+	})
+	phpversions.RegisterJobs(jm, st, hc, log)
+	services.RegisterJobs(jm, st, hc, log)
+	tools.RegisterJobs(jm, hc, log)
+	backups.RegisterJobs(jm, st, hc, log)
+	var wg sync.WaitGroup
+	start := func(fn func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn()
+		}()
+	}
+	start(func() { jm.Run(ctx) })
+	start(func() { backups.Run(ctx, st, jm, log) })
+
+	srv := api.New(cfg, *path, st, hc, jm, log)
+
+	mon := metrics.NewMonitor(
+		metrics.NewCollector(""),
+		time.Duration(cfg.MetricsInterval)*time.Second,
+		time.Duration(cfg.MetricsHistoryMinutes)*time.Minute,
+		metrics.NewHelperJournal(hc),
+		cfg.MetricsAlertCPU, cfg.MetricsAlertMemory, log,
+	)
+	srv.SetMonitor(mon)
+	start(func() { mon.Start(ctx) })
+
+	// Per-site usage for diagnostics: nginx access log, php-fpm pool workers
+	// and site directories.
+	usage := siteusage.New(
+		"/var/log/base200/nginx-usage.log",
+		func(ctx context.Context) ([]siteusage.Site, error) {
+			list, err := st.ListSites(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]siteusage.Site, 0, len(list))
+			for _, site := range list {
+				out = append(out, siteusage.Site{
+					ID: site.ID, Name: site.Name, Domain: site.Domain,
+					Root: site.Root, Hosts: site.Aliases,
+				})
+			}
+			return out, nil
+		},
+		func(ctx context.Context, path string) (int64, error) {
+			return hc.DirSize(path)
+		}, log)
+	srv.SetUsage(usage)
+	start(func() { usage.Start(ctx) })
+
+	// Remove expired tokens periodically.
+	start(func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := st.DeleteExpiredTokens(ctx); err != nil {
+					log.Warn("cleanup expired tokens", "error", err)
+				}
+			}
+		}
+	})
+
+	start(func() {
+		if err := srv.Serve(); err != nil {
+			log.Error("local api server stopped", "error", err)
+			cancel()
+		}
+	})
+	if cfg.APIRemote {
+		start(func() {
+			if err := srv.ServeRemote(ctx); err != nil {
+				log.Error("remote api server stopped", "error", err)
+			}
+		})
+	}
+	log.Info("base200d started", "version", build.Version, "config", *path,
+		"remote_api", cfg.APIRemote, "api_port", cfg.APIPort)
+
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
+	<-ch
+	log.Info("base200d stopping")
+	cancel()
+	shutdownCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Warn("api shutdown", "error", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-shutdownCtx.Done():
+		log.Warn("background workers did not stop before shutdown deadline")
+	}
+}

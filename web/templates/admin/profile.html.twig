@@ -1,0 +1,71 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}Профиль — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Аккаунт</span> <span class="adm__crumb-sep">/</span> Профиль{% endblock %}
+{% block page_head %}
+  <div class="adm__page-head"><div><h1 class="adm__page-title">Профиль</h1><p class="adm__page-sub">{{ operator.username }}</p></div></div>
+{% endblock %}
+{% block body %}
+  <div class="grid-2">
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">Аккаунт</h2></div>
+      <div class="card__body">
+        <div class="kv-row"><span>Логин</span><span>{{ operator.username }}</span></div>
+        <div class="kv-row"><span>Роль в ядре</span><span class="bd bd--accent">{{ operator.role }}</span></div>
+        <div class="kv-row"><span>ID в ядре</span><span>{{ operator.coreId }}</span></div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">Вход в панель</h2></div>
+      <div class="card__body">
+        <p class="u-muted">Вход выполняется логином и паролем пользователя Base200. Учётные данные проверяет ядро; панель их не хранит.</p>
+        <a class="btn btn--ghost" href="{{ path('panel_logout') }}">Выйти из панели</a>
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="card__head">
+      <h2 class="card__title">Доступ к файлам (SFTP/SSH)</h2>
+      <span class="card__sub">один логин на аккаунт</span>
+    </div>
+    <div class="card__body">
+      {% if access.system_user|default('') != '' %}
+        <div class="kv-row"><span>Логин</span><code>{{ access.system_user }}</code></div>
+        <div class="kv-row"><span>Сервер и порт</span><span>{{ app.request.host }}:22</span></div>
+        <div class="kv-row"><span>Каталог при входе</span><code>{{ access.system_home|default('—') }}</code></div>
+        <div class="kv-row"><span>Доступ по SSH</span><span>{{ access.ssh_access|default(false) ? 'включён (shell)' : 'только SFTP' }}</span></div>
+        <div class="hint">
+          Пароль — тот же, что для входа в панель. В каталоге при входе лежат все сайты аккаунта:
+          <code>sites/&lt;каталог сайта&gt;</code>. Публичный ключ и shell включаются администратором в карточке пользователя.
+        </div>
+      {% else %}
+        <p class="u-muted">У этой учётной записи нет системного пользователя, поэтому SFTP/SSH недоступны. Файловый доступ есть у клиентских аккаунтов.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card profile-password">
+    <div class="card__head">
+      <h2 class="card__title">Смена пароля</h2>
+      <span class="card__sub">действует для входа в панель и API</span>
+    </div>
+    <div class="card__body">
+      {% if error is not null %}<div class="note note--danger" role="alert">{{ error }}</div>{% endif %}
+      <form method="post" action="{{ path('panel_profile') }}" class="profile-password__form" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('profile-password') }}">
+        <div class="field"><label class="label" for="current_password">Текущий пароль</label>
+          <input class="input" id="current_password" name="current_password" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label class="label" for="new_password">Новый пароль</label>
+          <input class="input" id="new_password" name="new_password" type="password" autocomplete="new-password" minlength="8" required>
+          <div class="hint">Не менее 8 символов.</div></div>
+        <div class="field"><label class="label" for="confirm_password">Повторите новый пароль</label>
+          <input class="input" id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></div>
+        <div class="form__actions">
+          <button class="btn btn--primary" type="submit" data-submit-button>Сменить пароль</button>
+          <span class="hint">После смены другие сессии и токены будут отозваны; текущая сессия останется.</span>
+        </div>
+      </form>
+    </div>
+  </section>
+{% endblock %}

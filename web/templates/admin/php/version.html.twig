@@ -1,0 +1,116 @@
+{% extends 'admin/base.html.twig' %}
+{% import 'admin/_partials/icons.html.twig' as icons %}
+
+{% set ver = version.version|default('—') %}
+
+{% block title %}PHP {{ ver }} — модули — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Управление</span> <span class="adm__crumb-sep">/</span> <a href="{{ path('panel_resource_list', {section: 'php'}) }}">PHP</a> <span class="adm__crumb-sep">/</span> {{ ver }}{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">PHP {{ ver }}</h1>
+      <p class="adm__page-sub">
+        {% if version.is_default|default(false) %}<span class="bd bd--ok">по умолчанию</span>{% endif %}
+        <span class="bd bd--{{ version.installed|default(false) ? 'ok' : 'muted' }}">{{ version.installed|default(false) ? 'установлена' : 'не установлена' }}</span>
+        {% if version.status|default('') == 'eol' %}<span class="bd bd--dn">EOL</span>{% endif %}
+      </p>
+    </div>
+    <div class="adm__page-actions">
+      <a class="btn" href="{{ path('panel_resource_list', {section: 'php'}) }}">{{ icons.action('back') }}Все версии</a>
+      <form method="post" action="{{ path('panel_php_modules_refresh', {version: ver}) }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+        <button class="btn" type="submit" data-submit-button>{{ icons.action('rotate') }}Обновить список</button>
+      </form>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if moduleError is not null %}<div class="note note--danger" role="alert"><strong>Не удалось загрузить модули</strong><br>{{ moduleError }}</div>{% endif %}
+
+  {% if not version.installed|default(false) %}
+    <div class="note note--info">Версия ещё не установлена. Сначала установите её на странице <a href="{{ path('panel_resource_list', {section: 'php'}) }}">PHP</a>, затем управляйте модулями.</div>
+  {% else %}
+    {% set enabledCount = 0 %}
+    {% set installedCount = 0 %}
+    {% for m in modules %}{% if m.enabled|default(false) %}{% set enabledCount = enabledCount + 1 %}{% endif %}{% if m.installed|default(false) %}{% set installedCount = installedCount + 1 %}{% endif %}{% endfor %}
+
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">Модули и расширения</h2>
+        <span class="card__sub">включено {{ enabledCount }} · установлено {{ installedCount }}</span>
+      </div>
+      <div class="card__body card__body--flush">
+        {% if modules is not empty %}
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead><tr><th>Модуль</th><th>Состояние</th><th class="cell-actions">Действие</th></tr></thead>
+              <tbody>
+                {% for m in modules %}
+                  {% set name = m.name|default('') %}
+                  {% if name != '' %}
+                    <tr>
+                      <td><code>{{ name }}</code></td>
+                      <td>
+                        {% if not m.installed|default(false) %}
+                          <span class="bd bd--muted">не установлен</span>
+                        {% elseif m.enabled|default(false) %}
+                          <span class="bd bd--ok">включён</span>
+                        {% else %}
+                          <span class="bd bd--wn">выключен</span>
+                        {% endif %}
+                      </td>
+                      <td class="cell-actions">
+                        {% if m.installed|default(false) %}
+                          <form method="post" action="{{ path('panel_php_module_toggle', {version: ver, name: name}) }}" class="inline-form" data-submit-state>
+                            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                            <input type="hidden" name="enabled" value="{{ m.enabled|default(false) ? '0' : '1' }}">
+                            <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="{{ m.enabled|default(false) ? 'Выключить' : 'Включить' }} модуль {{ name }} для PHP {{ ver }}? FPM будет перезагружен.">{{ icons.action(m.enabled|default(false) ? 'stop' : 'play') }}{{ m.enabled|default(false) ? 'Выключить' : 'Включить' }}</button>
+                          </form>
+                        {% else %}
+                          <form method="post" action="{{ path('panel_php_module_install', {version: ver}) }}" class="inline-form" data-submit-state>
+                            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                            <input type="hidden" name="name" value="{{ name }}">
+                            <button class="btn btn--sm btn--primary" type="submit" data-submit-button data-confirm="Установить пакет php{{ ver }}-{{ name }}?">{{ icons.action('install') }}Установить</button>
+                          </form>
+                        {% endif %}
+                      </td>
+                    </tr>
+                  {% endif %}
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <div class="empty">Список модулей пуст. Нажмите «Обновить список»: панель прочитает состояние PHP прямо с сервера.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <form class="card" method="post" action="{{ path('panel_php_module_install', {version: ver}) }}" data-submit-state>
+      <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+      <div class="card__head"><h2 class="card__title">Установить модуль</h2><span class="card__sub">пакет php{{ ver }}-&lt;имя&gt;</span></div>
+      <div class="card__body">
+        <div class="grid-2">
+          <div class="field">
+            <label class="label" for="module-name">Имя модуля</label>
+            <input class="input" id="module-name" name="name" list="known-modules" placeholder="например, redis" autocomplete="off" required>
+            <datalist id="known-modules">
+              {% for name in knownModules %}<option value="{{ name }}"></option>{% endfor %}
+            </datalist>
+            <div class="hint">Популярные: {{ knownModules|join(', ') }}. Имя должно совпадать с пакетом <code>php{{ ver }}-имя</code> в репозитории.</div>
+          </div>
+        </div>
+      </div>
+      <div class="card__body">
+        <button class="btn btn--primary" type="submit" data-submit-button data-confirm="Поставить установку модуля в очередь?">{{ icons.action('install') }}Установить модуль</button>
+      </div>
+    </form>
+
+    <div class="hint">
+      Включение и выключение выполняется через <code>phpenmod</code>/<code>phpdismod</code> для всех SAPI и применяется перезагрузкой FPM.
+      Клиенты не управляют модулями: им доступен только выбор версии PHP для сайта.
+    </div>
+  {% endif %}
+{% endblock %}

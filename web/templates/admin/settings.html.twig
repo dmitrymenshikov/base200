@@ -1,0 +1,50 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}Настройки — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Система</span> <span class="adm__crumb-sep">/</span> Настройки{% endblock %}
+{% block page_head %}
+  <div class="adm__page-head"><div><h1 class="adm__page-title">Настройки системы</h1><p class="adm__page-sub">Изменения применяются ядром и пишутся в <code>/etc/base200/config.toml</code></p></div></div>
+{% endblock %}
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert">{{ error }}</div>{% endif %}
+  <div class="card card--narrow">
+    <form method="post" class="form" data-submit-state>
+      <input type="hidden" name="_token" value="{{ csrf_token('settings') }}">
+      {% for name, field in fields %}
+        {% set value = values[name]|default('') %}
+        <div class="field">
+          {% if field.type == 'checkbox' %}
+            <input type="hidden" name="{{ name }}" value="0">
+            <label class="switch" for="s-{{ name }}">
+              <input type="checkbox" id="s-{{ name }}" name="{{ name }}" value="1" {{ value == 'true' ? 'checked' }}>
+              <span></span>
+            </label>
+            <span class="label">{{ field.label }}</span>
+          {% else %}
+            <label class="label" for="s-{{ name }}">{{ field.label }}</label>
+            {% if field.type == 'select' %}
+              <select class="input select" id="s-{{ name }}" name="{{ name }}">
+                {% for optionValue, optionLabel in field.options|default({}) %}
+                  <option value="{{ optionValue }}"{{ optionValue == value ? ' selected' }}>{{ optionLabel }}</option>
+                {% endfor %}
+              </select>
+            {% elseif field.type == 'list' %}
+              <textarea class="textarea textarea--short" id="s-{{ name }}" name="{{ name }}">{{ value }}</textarea>
+            {% else %}
+              <input class="input{% if field.type == 'number' %} input--num{% endif %}" id="s-{{ name }}"
+                     type="{{ field.type == 'number' ? 'number' : 'text' }}"
+                     {% if field.type == 'number' %}step="any"{% endif %}
+                     name="{{ name }}" value="{{ value }}">
+            {% endif %}
+          {% endif %}
+          {% if field.hint|default(null) %}<div class="hint">{{ field.hint }}</div>{% endif %}
+        </div>
+      {% endfor %}
+      <div class="form__actions">
+        <button class="btn btn--primary" type="submit" data-submit-button>Сохранить</button>
+        <a class="btn btn--ghost" href="{{ path('panel_home') }}">Отмена</a>
+      </div>
+    </form>
+  </div>
+  <div class="note note--info">Смена домена панели требует повторного запуска установщика, чтобы обновить vhost и FPM-пул.</div>
+{% endblock %}

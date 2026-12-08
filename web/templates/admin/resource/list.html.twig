@@ -1,0 +1,396 @@
+{% extends 'admin/base.html.twig' %}
+{% import 'admin/_partials/icons.html.twig' as icons %}
+
+{% block title %}{{ definition.title }} — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Управление</span> <span class="adm__crumb-sep">/</span> {{ definition.title }}{% endblock %}
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">{{ definition.title }}</h1>
+      <p class="adm__page-sub">Показано {{ items|length }} из {{ total|default(items|length) }}</p>
+    </div>
+    <div class="adm__page-actions">
+      {% if definition.parent|default(null) == 'site' %}
+        <form class="toolbar" method="get">
+          <label class="field field--inline"><span class="label">Сайт</span>
+            <select class="select" name="site" data-auto-submit aria-label="Выберите сайт">
+              <option value="">— все сайты —</option>
+              {% for id, domain in siteOptions|default({}) %}
+                <option value="{{ id }}" {{ (site|default('') ~ '') == (id ~ '') ? 'selected' }}>{{ domain }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </form>
+      {% elseif definition.parent|default(null) == 'user' %}
+        <form class="toolbar" method="get">
+          <label class="field field--inline"><span class="label">Пользователь</span>
+            <select class="select" name="user" data-auto-submit aria-label="Выберите пользователя">
+              <option value="">— все пользователи —</option>
+              {% for id, username in userOptions|default({}) %}
+                <option value="{{ id }}" {{ (user|default('') ~ '') == (id ~ '') ? 'selected' }}>{{ username }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </form>
+      {% elseif definition.parent|default(null) == 'database' %}
+        <form class="toolbar" method="get">
+          <label class="field field--inline"><span class="label">База данных</span>
+            <select class="select" name="db" data-auto-submit aria-label="Выберите базу данных">
+              <option value="">— все базы —</option>
+              {% for id, label in dbOptions|default({}) %}
+                <option value="{{ id }}" {{ (db|default('') ~ '') == (id ~ '') ? 'selected' }}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </form>
+      {% endif %}
+      {% if section == 'backups' %}
+        {% if is_granted('ROLE_ADMIN') %}
+          <form method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 'panel', action: 'panel'}) }}" data-submit-state>
+            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+            <button class="btn" type="submit" data-submit-button data-confirm="Создать снимок панели сейчас?">Снимок панели</button>
+          </form>
+          <form class="toolbar" method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 0, action: 'run'}) }}" data-submit-state>
+            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+            <select class="select" name="policy_id" aria-label="Политика бэкапа">
+              <option value="">— выберите политику —</option>
+              {% for id, label in policyOptions|default({}) %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+            </select>
+            <button class="btn" type="submit" data-submit-button data-confirm="Запустить бэкап по выбранной политике?">Запустить</button>
+          </form>
+        {% endif %}
+      {% endif %}
+      {% if section == 'ssl' %}
+        <form class="toolbar" method="post" action="{{ path('panel_resource_action', {section: 'ssl', id: 0, action: 'issue'}) }}" data-submit-state>
+          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+          <select class="select" name="site_id" aria-label="Сайт для выпуска сертификата">
+            <option value="">— выберите сайт —</option>
+            {% for id, domain in siteOptions|default({}) %}<option value="{{ id }}">{{ domain }}</option>{% endfor %}
+          </select>
+          <button class="btn btn--primary" type="submit" data-submit-button data-confirm="Выпустить сертификат для выбранного сайта?">Выпустить SSL</button>
+        </form>
+        {% if is_granted('ROLE_ADMIN') %}
+          <form method="post" action="{{ path('panel_resource_action', {section: 'ssl', id: 0, action: 'renew'}) }}" data-submit-state>
+            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+            <button class="btn" type="submit" data-submit-button data-confirm="Проверить и обновить все сертификаты?">Обновить все</button>
+          </form>
+        {% endif %}
+      {% endif %}
+      {% if section == 'databases' %}
+        {% if installed_tools.has('pma') %}<a class="btn btn--ghost" href="/pma/" target="_blank" rel="noopener">phpMyAdmin</a>{% endif %}
+        {% if installed_tools.has('pgadmin') %}<a class="btn btn--ghost" href="/pgadmin/" target="_blank" rel="noopener">phpPgAdmin</a>{% endif %}
+      {% endif %}
+      {% if section == 'presets' and is_granted('ROLE_ADMIN') %}
+        <form method="post" action="{{ path('panel_resource_action', {section: 'presets', id: 0, action: 'restore'}) }}" data-submit-state>
+          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+          <button class="btn" type="submit" data-submit-button data-confirm="Вернуть все системные шаблоны к эталонным? Пользовательские шаблоны не затрагиваются.">Восстановить системные</button>
+        </form>
+      {% endif %}
+      {% if definition.create|default(false) and (not definition.create_requires_admin|default(false) or is_granted('ROLE_ADMIN')) %}
+        <a class="btn btn--primary" href="{{ path('panel_resource_new', {section: section, site: site|default(null), user: user|default(null), db: db|default(null)}) }}">+ Создать</a>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert"><strong>Не удалось загрузить раздел</strong><br>{{ error }}</div>{% endif %}
+
+  {% if definition.hint|default('') != '' %}
+    <div class="note note--info">{{ definition.hint }}</div>
+  {% endif %}
+
+  {% if oneTimeSecret is not null and oneTimeSecret.rows|default({}) is not empty %}
+    <div class="flash flash--info paths-flash" role="status">
+      <strong>{{ oneTimeSecret.title|default('Секрет') }}</strong>
+      {% for label, value in oneTimeSecret.rows %}
+        {% if value != '' %}<div class="paths-flash__row"><span>{{ label }}</span><code>{{ value }}</code></div>{% endif %}
+      {% endfor %}
+      <div class="hint">Данные показаны один раз и больше не будут доступны.</div>
+    </div>
+  {% endif %}
+
+  {% set jobIds = [] %}
+  {% for job in serviceJobs|default({}) %}{% set jobIds = jobIds|merge([job.id]) %}{% endfor %}
+  {% if serviceJobsActive|default(false) %}
+    <div class="note note--info" data-job-poll data-job-url="{{ path('panel_jobs_live', {ids: jobIds|join(',')}) }}">
+      Операция с сервисом выполняется. <span data-job-status>Статус обновляется автоматически…</span>
+    </div>
+  {% endif %}
+
+  {% set links = definition.actions|default({}) %}
+  {% set hasParent = (definition.parent|default(null)) is null or current_item_id|default('') != '' %}
+  {% if links is not empty and hasParent %}
+    <div class="tabs">
+      <a class="tab {{ section not in links ? 'is-active' : '' }}" href="{{ path('panel_resource_list', query|default({})|merge({section: section, offset: 0})) }}">Все</a>
+      {% set accessible = panel_sections() %}
+      {% for target, label in links %}
+        {% if accessible[target] is defined %}
+        {% set link_params = {section: target} %}
+        {% if target == 'db-users' and db|default('') != '' %}
+          {% set link_params = link_params|merge({db: db}) %}
+        {% elseif target == 'tokens' %}
+          {% set link_params = link_params|merge({user: current_item_id|default(user|default(''))}) %}
+        {% elseif target in ['databases', 'basic-auth', 'redirects', 'features'] %}
+          {% set link_params = link_params|merge({site: current_item_id|default(site|default(''))}) %}
+        {% elseif site|default('') != '' %}
+          {% set link_params = link_params|merge({site: site}) %}
+        {% elseif user|default('') != '' %}
+          {% set link_params = link_params|merge({user: user}) %}
+        {% elseif db|default('') != '' %}
+          {% set link_params = link_params|merge({db: db}) %}
+        {% endif %}
+        <a class="tab {{ section == target ? 'is-active' : '' }}" href="{{ path('panel_resource_list', link_params) }}">{{ label }}</a>
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% elseif links is not empty and not hasParent %}
+    <div class="note note--info">Выберите родительский объект выше, чтобы увидеть связанные разделы.</div>
+  {% endif %}
+
+  {% if section == 'features' and hasParent %}
+    <form class="card" method="post" action="{{ path('panel_resource_action', {section: 'features', id: site|default(current_item_id|default(0)), action: 'save'}) }}" data-submit-state>
+      <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+      {% if site|default(null) is not null %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
+      <div class="card__head"><h2 class="card__title">Возможности сайта</h2><span class="card__sub">сохранение пересоберёт конфигурацию nginx</span></div>
+      <div class="card__body">
+        <div class="check-grid">
+          {% for key, label in featureNames %}
+            <label class="check">
+              <input type="hidden" name="features[{{ key }}]" value="0">
+              <input type="checkbox" name="features[{{ key }}]" value="1" {{ featureState[key]|default(false) ? 'checked' }}> <span>{{ label }}</span>
+            </label>
+          {% endfor %}
+        </div>
+        <div class="grid-2">
+          <div class="field"><label class="label" for="basic_user">Пользователь Basic Auth</label>
+            <input class="input" id="basic_user" name="basic_user" autocomplete="off"></div>
+          <div class="field"><label class="label" for="basic_password">Пароль Basic Auth</label>
+            <input class="input" id="basic_password" name="basic_password" type="password" autocomplete="new-password"></div>
+        </div>
+      </div>
+      <div class="card__body">
+        <button class="btn btn--primary" type="submit" data-submit-button data-confirm="Сохранить выбранные возможности сайта?">Сохранить возможности</button>
+      </div>
+    </form>
+  {% endif %}
+
+  <form class="toolbar toolbar--filters" method="get" role="search">
+    {% if site|default('') != '' %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
+    {% if user|default('') != '' %}<input type="hidden" name="user" value="{{ user }}">{% endif %}
+    {% if db|default('') != '' %}<input type="hidden" name="db" value="{{ db }}">{% endif %}
+    <label class="field field--inline"><span class="label">Поиск</span>
+      <input class="input" type="search" name="q" value="{{ q|default('') }}" placeholder="Подстрока в любом поле"></label>
+    <label class="field field--inline"><span class="label">Записей на странице</span>
+      <select class="select" name="limit">
+        {% for size in [25, 50, 100] %}<option value="{{ size }}" {{ (limit|default(50) == size) ? 'selected' }}>{{ size }}</option>{% endfor %}
+      </select></label>
+    <button class="btn" type="submit">Найти</button>
+    {% if q|default('') != '' %}<a class="btn btn--ghost" href="{{ path('panel_resource_list', query|default({})|merge({section: section, q: '', offset: 0})) }}">Сбросить поиск</a>{% endif %}
+  </form>
+
+  {% if items is not empty %}
+    <div class="card">
+      <div class="card__body card__body--flush">
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr>
+              {% for key, label in columns %}
+                <th><a href="{{ path('panel_resource_list', query|default({})|merge({section: section, sort: key, dir: (sort|default('') == key and dir|default('asc') == 'asc') ? 'desc' : 'asc', offset: 0})) }}">{{ label }}{% if sort|default('') == key %} {{ dir|default('asc') == 'asc' ? '↑' : '↓' }}{% endif %}</a></th>
+              {% endfor %}
+              <th class="cell-actions">Действия</th>
+            </tr></thead>
+            <tbody>
+              {% for item in items %}
+                {% set row = item %}
+                {% set row_label = row.domain|default(row.name|default(row.username|default(row.id|default('запись')))) %}
+                <tr>
+                  {% for key, label in columns %}
+                    <td>
+                      {% set raw = row[key]|default('') %}
+                      {% set name_map = labels[key]|default({}) %}
+                      {% if name_map is not empty %}
+                        {% if raw is iterable %}
+                          {% set names = [] %}{% for id in raw %}{% set names = names|merge([name_map[id]|default(id)]) %}{% endfor %}
+                          {% set value = names|join(', ') %}
+                        {% elseif raw is not iterable and raw matches '/,/' %}
+                          {% set names = [] %}{% for id in raw|split(',') %}{% set names = names|merge([name_map[id|trim]|default(id|trim)]) %}{% endfor %}
+                          {% set value = names|join(', ') %}
+                        {% else %}
+                          {% set value = name_map[raw]|default(raw) %}
+                        {% endif %}
+                      {% else %}
+                        {% set value = raw %}
+                      {% endif %}
+                      {%- if section == 'services' and key == 'status' -%}
+                        {% set job = serviceJobs[row.name|default('')]|default(null) %}
+                        {% set state = value|default('unknown') %}
+                        {% if job and job.status in ['queued', 'running'] %}
+                          <span class="bd bd--wn" data-job-status="{{ row.name|default('') }}">
+                            {{ job.type == 'service.remove' ? 'удаляется' : 'устанавливается' }}
+                          </span>
+                          <div class="hint tbl-hint" data-job-progress="{{ row.name|default('') }}">
+                            Задание #{{ job.id }}: {{ job.status == 'queued' ? 'в очереди' : (job.progress|default('выполняется')) }}
+                          </div>
+                        {% else %}
+                          <span class="bd bd--{{ state == 'active' ? 'ok' : (state == 'not_installed' ? 'muted' : 'dn') }}" data-job-status="{{ row.name|default('') }}">{{ state|b200_status }}</span>
+                          {% if job and job.status == 'failed' %}
+                            <div class="hint tbl-hint u-danger">Ошибка задания #{{ job.id }}: {{ job.error|default('неизвестная ошибка') }}</div>
+                          {% elseif row.detail|default('') %}<div class="hint tbl-hint">{{ row.detail }}</div>{% endif %}
+                        {% endif %}
+                      {%- elseif key in ['created_at', 'updated_at', 'expires_at', 'renewed_at', 'eol_date', 'time'] -%}
+                        {{ value|b200_date }}
+                      {%- elseif key in ['size_bytes', 'bytes', 'size'] -%}
+                        {{ value|b200_size }}
+                      {%- elseif key == 'checksum' and value|default('') != '' -%}
+                        <code title="{{ value }}">{{ (value ~ '')|slice(0, 12) }}…</code>
+                      {%- elseif key == 'status' -%}
+                        {% set tone = value in ['active', 'done', 'ok', 'enabled'] ? 'ok' : (value in ['failed', 'error', 'revoked', 'expired', 'inactive'] ? 'dn' : (value in ['queued', 'running', 'warning', 'pending'] ? 'wn' : 'muted')) %}
+                        <span class="bd bd--{{ tone }}">{{ value|b200_status }}</span>
+                      {%- elseif section == 'db-users' and key == 'privileges' -%}
+                        {{ value == 'read' ? 'Только чтение' : (value == 'readwrite' ? 'Чтение и запись' : 'Все права') }}
+                      {%- elseif section == 'presets' and key == 'owner_id' -%}
+                        {% if row.owner_id|default(0) == 0 %}Общий{% elseif row.owner_id|default(0) == app.user.coreId %}Мой шаблон{% else %}{{ userOptions[row.owner_id]|default('ID ' ~ row.owner_id) }}{% endif %}
+                      {%- elseif section == 'sftp' and key == 'site_domain' -%}
+                        {{ value|default('') != '' ? value : 'все сайты' }}
+                      {%- elseif section == 'databases' and key == 'owner_id' -%}
+                        {% if row.owner_id|default(0) == 0 %}Общая{% elseif row.owner_id|default(0) == app.user.coreId %}Вы{% else %}{{ userOptions[row.owner_id]|default('ID ' ~ row.owner_id) }}{% endif %}
+                      {%- elseif value is same as(true) -%}<span class="bd bd--ok">да</span>
+                      {%- elseif value is same as(false) -%}<span class="bd bd--dn">нет</span>
+                      {%- elseif value is iterable -%}{{ value|join(', ') }}
+                      {%- else -%}{{ value }}{%- endif -%}
+                    </td>
+                  {% endfor %}
+                  <td class="cell-actions">
+                    {% set identifier = row.id|default(row.version|default(row.name|default(row.username|default('')))) %}
+                    {% if section == 'db-users' %}
+                      {% set identifier = row.username|default('') %}
+                    {% endif %}
+                    {% if section == 'users' %}
+                      <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'tokens', user: row.id|default(0)}) }}">{{ icons.action('tokens') }}Токены</a>
+                    {% endif %}
+                    {% if section == 'databases' %}
+                      <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'db-users', db: row.id|default(0)}) }}">{{ icons.action('users') }}Пользователи</a>
+                    {% endif %}
+                    {% if section == 'services' %}
+                      {% set sname = row.name|default('') %}
+                      {% if row.installed|default(false) %}
+                        {% set isActive = row.status|default('') == 'active' %}
+                        {% if isActive %}
+                          {% for action in ['restart', 'stop'] %}
+                            <form method="post" action="{{ path('panel_resource_action', {section: 'services', id: sname, action: action}) }}" class="inline-form" data-submit-state>
+                              <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                              <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="{{ action == 'stop' ? 'Остановить' : 'Перезапустить' }} сервис «{{ sname }}»?">{{ icons.action(action) }}{{ action == 'stop' ? 'Остановить' : 'Перезапустить' }}</button>
+                            </form>
+                          {% endfor %}
+                        {% else %}
+                          <form method="post" action="{{ path('panel_resource_action', {section: 'services', id: sname, action: 'start'}) }}" class="inline-form" data-submit-state>
+                            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                            <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Запустить сервис «{{ sname }}»?">{{ icons.action('start') }}Запустить</button>
+                          </form>
+                        {% endif %}
+                      {% else %}
+                        <form method="post" action="{{ path('panel_resource_action', {section: 'services', id: sname, action: 'install'}) }}" class="inline-form" data-submit-state>
+                          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                          <button class="btn btn--sm btn--primary" type="submit" data-submit-button data-confirm="Установить сервис «{{ sname }}»?">{{ icons.action('install') }}Установить</button>
+                        </form>
+                      {% endif %}
+                    {% endif %}
+                    {% set row_toggle = definition.row_toggle|default(null) %}
+                    {% if row_toggle is not null and identifier != ''
+                        and (row_toggle.require|default(null) is null or row[row_toggle.require]|default(false)) %}
+                      {% set toggle_on = row[row_toggle.field]|default(false) %}
+                      <form method="post" action="{{ path('panel_resource_action', {section: section, id: identifier, action: toggle_on ? 'disable' : 'enable'}) }}" class="inline-form" data-submit-state>
+                        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                        <button class="btn btn--sm btn--ghost" type="submit" data-submit-button
+                                data-confirm="{{ (toggle_on ? row_toggle.off : row_toggle.on) }} · {{ row_label }}?">{{ icons.action(toggle_on ? 'stop' : 'play') }}{{ toggle_on ? row_toggle.off : row_toggle.on }}</button>
+                      </form>
+                    {% endif %}
+                    {% if section == 'presets' %}
+                      {% set preset_shared = row.owner_id|default(0) == 0 %}
+                      {% set preset_owned = is_granted('ROLE_ADMIN') or (not preset_shared and row.owner_id|default(0) == app.user.coreId) %}
+                      <form method="post" action="{{ path('panel_resource_action', {section: 'presets', id: row.id|default(0), action: 'clone'}) }}" class="inline-form" data-submit-state>
+                        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                        <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Создать личную копию шаблона «{{ row_label }}»?">{{ icons.action('rotate') }}Клонировать</button>
+                      </form>
+                      {% if preset_owned %}
+                        <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_edit', {section: 'presets', id: row.id|default(0)}) }}">{{ icons.action('edit') }}Изменить</a>
+                        {% if not row.is_system|default(false) %}
+                          <form method="post" action="{{ path('panel_resource_delete', {section: 'presets', id: row.id|default(0)}) }}" class="inline-form" data-submit-state data-confirm="Удалить шаблон «{{ row_label }}»? Шаблон, используемый сайтами, удалить нельзя.">
+                            <input type="hidden" name="_token" value="{{ csrf_token('delete') }}">
+                            <button class="btn btn--sm btn--danger" type="submit" data-submit-button>{{ icons.action('delete') }}Удалить</button>
+                          </form>
+                        {% else %}
+                          <span class="hint">Системный шаблон защищён</span>
+                        {% endif %}
+                      {% else %}
+                        <span class="hint">Общий шаблон: только чтение. Клонируйте его, чтобы изменить.</span>
+                      {% endif %}
+                    {% endif %}
+                    {% if definition.update|default(false) and identifier != '' and section != 'presets'
+                        and (section != 'sites' or is_granted('ROLE_ADMIN')) %}
+                      <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_edit', {section: section, id: identifier, site: site|default(null), user: user|default(null), db: db|default(null)}) }}">{{ icons.action('edit') }}Изменить</a>
+                    {% endif %}
+                    {% if section == 'ssl' and is_granted('ROLE_ADMIN') %}
+                      <form method="post" action="{{ path('panel_resource_action', {section: 'ssl', id: row.id|default(0), action: 'revoke'}) }}" class="inline-form" data-submit-state>
+                        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                        <button class="btn btn--sm btn--danger" type="submit" data-submit-button data-confirm="Отозвать сертификат #{{ row.id|default(0) }} для «{{ (row.domains is iterable ? row.domains|join(', ') : row.domains|default(row.site_id|default('—'))) }}»?">{{ icons.action('revoke') }}Отозвать</button>
+                      </form>
+                    {% endif %}
+                    {% if section == 'backups' %}
+                      {% if row.status|default('') == 'done' %}
+                        <a class="btn btn--sm btn--ghost" href="{{ path('panel_backup_download', {id: row.id}) }}" download>{{ icons.action('download') }}Скачать</a>
+                        {% if is_granted('ROLE_ADMIN') and row.kind|default('') != 'panel' %}
+                          <form method="post" action="{{ path('panel_resource_action', {section: 'backups', id: row.id|default(0), action: 'restore'}) }}" class="inline-form" data-submit-state>
+                            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                            <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Восстановить бэкап «{{ row_label }}»? Текущие данные будут перезаписаны.">{{ icons.action('restore') }}Восстановить</button>
+                          </form>
+                        {% endif %}
+                      {% else %}
+                        <span class="hint">Архив недоступен</span>
+                      {% endif %}
+                      {% if is_granted('ROLE_ADMIN') %}
+                        <form method="post" action="{{ path('panel_resource_action', {section: 'backups', id: row.id|default(0), action: 'remove'}) }}" class="inline-form" data-submit-state data-confirm="Удалить бэкап «{{ row_label }}»? Архив будет удалён с диска без возможности восстановления.">
+                          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                          <button class="btn btn--sm btn--danger" type="submit" data-submit-button>{{ icons.action('delete') }}Удалить</button>
+                        </form>
+                      {% endif %}
+                    {% endif %}
+                    {% if section == 'sftp' %}
+                      <form method="post" action="{{ path('panel_resource_action', {section: 'sftp', id: row.id|default(0), action: 'reset-password'}) }}" class="inline-form" data-submit-state>
+                        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                        <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Сбросить пароль «{{ row_label }}»? Старый пароль перестанет работать.">{{ icons.action('rotate') }}Сбросить пароль</button>
+                      </form>
+                    {% endif %}
+                    {% if definition.delete|default(false) and identifier != '' and section != 'presets'
+                        and (section != 'sites' or is_granted('ROLE_ADMIN')) %}
+                      <form method="post" action="{{ path('panel_resource_delete', {section: section, id: identifier, site: site|default(null), db: db|default(null)}) }}" class="inline-form" data-submit-state data-confirm="Удалить «{{ row_label }}»? Это действие необратимо.">
+                        <input type="hidden" name="_token" value="{{ csrf_token('delete') }}">
+                        <button class="btn btn--sm btn--danger" type="submit" data-submit-button>{{ icons.action('delete') }}Удалить</button>
+                      </form>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    {% if total|default(0) > limit|default(50) %}
+      <nav class="pager" aria-label="Страницы">
+        {% if offset|default(0) > 0 %}
+          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', query|default({})|merge({section: section, offset: max(0, offset - limit)})) }}">← Назад</a>
+        {% endif %}
+        <span class="u-muted">Показано {{ offset + 1 }}–{{ offset + items|length }} из {{ total }}</span>
+        {% if offset + items|length < total %}
+          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', query|default({})|merge({section: section, offset: offset + limit})) }}">Вперёд →</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% else %}
+    <div class="card"><div class="card__body"><div class="empty">
+      {% if needParent|default(null) is not null %}Выберите родительский объект, чтобы увидеть записи.{% elseif q|default('') != '' %}По запросу «{{ q }}» ничего не найдено.{% else %}Записей пока нет.{% endif %}
+    </div></div></div>
+  {% endif %}
+{% endblock %}

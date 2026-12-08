@@ -1,0 +1,89 @@
+{% extends 'admin/base.html.twig' %}
+{% import 'admin/_partials/icons.html.twig' as icons %}
+
+{% block title %}PHP — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Управление</span> <span class="adm__crumb-sep">/</span> PHP{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">PHP</h1>
+      <p class="adm__page-sub">Версии, модули и версия по умолчанию. Клиенты выбирают только установленную версию для своих сайтов.</p>
+    </div>
+    <div class="adm__page-actions">
+      <form method="post" action="{{ path('panel_php_refresh') }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+        <button class="btn" type="submit" data-submit-button>{{ icons.action('rotate') }}Обновить метаданные</button>
+      </form>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert"><strong>Не удалось загрузить версии PHP</strong><br>{{ error }}</div>{% endif %}
+
+  <div class="note note--info">
+    Устанавливать и удалять версии и модули может только администратор. Клиент на странице сайта видит лишь выпадающий список
+    уже установленных версий. Новые версии ставятся из репозитория <code>packages.sury.org</code>.
+  </div>
+
+  {% if items is not empty %}
+    <div class="php-grid">
+      {% for row in items %}
+        {% set ver = row.version|default('—') %}
+        {% set job = phpJobs[ver]|default(null) %}
+        {% set jobActive = job and job.status in ['queued', 'running'] %}
+        <article class="php-tile {{ row.installed|default(false) ? '' : 'php-tile--muted' }}">
+          <div class="php-tile__head">
+            <div>
+              <div class="php-tile__version">PHP {{ ver }}</div>
+              <div class="php-tile__meta">
+                {% if row.is_default|default(false) %}<span class="bd bd--ok">по умолчанию</span>{% endif %}
+                {% if row.installed|default(false) %}<span class="bd bd--ok">установлена</span>{% else %}<span class="bd bd--muted">не установлена</span>{% endif %}
+                {% if row.enabled|default(false) %}<span class="bd">включена</span>{% else %}<span class="bd bd--muted">выключена</span>{% endif %}
+                {% if row.status|default('') == 'eol' %}<span class="bd bd--dn">EOL</span>{% elseif row.status|default('') == 'security-only' %}<span class="bd bd--wn">только безопасность</span>{% endif %}
+              </div>
+            </div>
+            {% if row.eol_date|default('') != '' %}<span class="php-tile__date">EOL {{ row.eol_date|b200_date }}</span>{% endif %}
+          </div>
+
+          {% if jobActive %}
+            <div class="note note--info php-tile__job" data-job-poll data-job-url="{{ path('panel_jobs_live', {ids: job.id}) }}">
+              Задание #{{ job.id }}: <span data-job-status>{{ job.status == 'queued' ? 'в очереди' : (job.progress|default('выполняется')) }}</span>
+            </div>
+          {% elseif job and job.status == 'failed' %}
+            <div class="note note--danger php-tile__job">Задание #{{ job.id }}: {{ job.error|default('ошибка') }}</div>
+          {% endif %}
+
+          <div class="php-tile__actions">
+            {% if row.installed|default(false) %}
+              <a class="btn btn--sm btn--primary" href="{{ path('panel_php_version', {version: ver}) }}">{{ icons.action('edit') }}Модули</a>
+              <form method="post" action="{{ path('panel_php_update', {version: ver}) }}" class="inline-form" data-submit-state>
+                <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Обновить пакеты PHP {{ ver }} до последних версий из репозитория?">{{ icons.action('rotate') }}Обновить</button>
+              </form>
+              {% if not row.is_default|default(false) %}
+                <form method="post" action="{{ path('panel_php_default', {version: ver}) }}" class="inline-form" data-submit-state>
+                  <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                  <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Сделать PHP {{ ver }} версией по умолчанию для новых сайтов?">{{ icons.action('play') }}По умолчанию</button>
+                </form>
+              {% endif %}
+              <form method="post" action="{{ path('panel_resource_action', {section: 'php', id: ver, action: row.enabled|default(false) ? 'disable' : 'enable'}) }}" class="inline-form" data-submit-state>
+                <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="{{ row.enabled|default(false) ? 'Отключить' : 'Включить' }} PHP {{ ver }}?">{{ icons.action(row.enabled|default(false) ? 'stop' : 'play') }}{{ row.enabled|default(false) ? 'Отключить' : 'Включить' }}</button>
+              </form>
+            {% else %}
+              <form method="post" action="{{ path('panel_php_install', {version: ver}) }}" class="inline-form" data-submit-state>
+                <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                <button class="btn btn--sm btn--primary" type="submit" data-submit-button data-confirm="Установить PHP {{ ver }} из packages.sury.org? Это займёт несколько минут.">{{ icons.action('install') }}Установить</button>
+              </form>
+            {% endif %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+    <div class="hint">EOL — поддержка завершена: версия не получает исправлений безопасности. Устанавливайте её только при необходимости.</div>
+  {% else %}
+    <div class="card"><div class="card__body"><div class="empty">Реестр версий PHP пуст. Нажмите «Обновить метаданные».</div></div></div>
+  {% endif %}
+{% endblock %}

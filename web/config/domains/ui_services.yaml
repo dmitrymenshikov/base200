@@ -1,0 +1,42 @@
+doctrine:
+    orm:
+        mappings:
+            Panel:
+                is_bundle: false
+                type: attribute
+                dir: '%kernel.project_dir%/src/Security/Model'
+                prefix: 'App\Security\Model'
+                alias: Panel
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        public: true
+
+    App\Dashboard\:
+        resource: '%kernel.project_dir%/src/Dashboard'
+        exclude: '%kernel.project_dir%/src/Dashboard/Model'
+
+    # One file-backed sample per 5 seconds, never a blocking core call per poll.
+    App\Dashboard\Service\MetricsSnapshot:
+        arguments:
+            $cacheFile: '%metrics_cache_file%'
+            $ttl: 5
+
+    App\Resource\:
+        resource: '%kernel.project_dir%/src/Resource'
+        exclude: '%kernel.project_dir%/src/Resource/Model'
+
+    App\Diagnostics\:
+        resource: '%kernel.project_dir%/src/Diagnostics'
+        exclude: '%kernel.project_dir%/src/Diagnostics/Model'
+
+    App\Php\:
+        resource: '%kernel.project_dir%/src/Php'
+
+    App\System\:
+        resource: '%kernel.project_dir%/src/System'
+
+    App\Twig\:
+        resource: '%kernel.project_dir%/src/Twig'

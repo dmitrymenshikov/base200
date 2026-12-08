@@ -1,0 +1,8 @@
+twig:
+    file_name_pattern: '*.twig'
+    strict_variables: true
+    paths:
+        '%kernel.project_dir%/templates': templates
+    globals:
+        panel_name: 'Base200'
+        installed_tools: '@App\System\InstalledTools'

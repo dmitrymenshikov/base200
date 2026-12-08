@@ -1,0 +1,98 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}{{ definition.title }} — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Управление</span> <span class="adm__crumb-sep">/</span> {{ definition.title }}{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">{{ definition.title }}</h1>
+      <p class="adm__page-sub">Сайтов: {{ total|default(items|length) }}{% if q|default('') != '' %} · по запросу «{{ q }}»{% endif %}</p>
+    </div>
+    <div class="adm__page-actions">
+      {% if canCreate|default(false) %}
+        <a class="btn btn--primary" href="{{ path('panel_resource_new', {section: 'sites'}) }}">+ Создать сайт</a>
+      {% endif %}
+      {% if not is_granted('ROLE_ADMIN') and quotas.limits.sites|default(-1) >= 0 %}
+        <span class="hint">Сайтов: {{ quotas.usage.sites|default(0) }} из {{ quotas.limits.sites }}</span>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert"><strong>Не удалось загрузить список сайтов</strong><br>{{ error }}</div>{% endif %}
+
+  {% if oneTimeSecret is not null and oneTimeSecret.rows|default({}) is not empty %}
+    <div class="flash flash--info paths-flash" role="status">
+      <strong>{{ oneTimeSecret.title|default('Секрет') }}</strong>
+      {% for label, value in oneTimeSecret.rows %}
+        {% if value != '' %}<div class="paths-flash__row"><span>{{ label }}</span><code>{{ value }}</code></div>{% endif %}
+      {% endfor %}
+      <div class="hint">Данные показаны один раз и больше не будут доступны.</div>
+    </div>
+  {% endif %}
+
+  <form class="toolbar site-toolbar" method="get">
+    <label class="field field--inline"><span class="label">Поиск</span>
+      <input class="input" type="search" name="q" value="{{ q|default('') }}" placeholder="Например: example.com"></label>
+    <label class="field field--inline"><span class="label">Записей на странице</span>
+      <select class="select" name="limit">
+        {% for size in [25, 50, 100] %}<option value="{{ size }}" {{ (limit|default(50) == size) ? 'selected' }}>{{ size }}</option>{% endfor %}
+      </select></label>
+    <button class="btn" type="submit">Найти</button>
+    {% if q|default('') != '' %}<a class="btn btn--ghost" href="{{ path('panel_resource_list', {section: 'sites', limit: limit|default(50), offset: 0}) }}">Сбросить</a>{% endif %}
+  </form>
+
+  {% if items is not empty %}
+    <div class="site-grid">
+      {% for site in items %}
+        {% set siteId = site.id|default(0) %}
+        {% set ownerIds = site.owner_ids|default([]) %}
+        {% set owner = ownerIds is iterable ? (ownerIds[0]|default(null)) : null %}
+        <article class="site-tile">
+          <div class="site-tile__head">
+            <div class="site-tile__title">
+              <a class="site-tile__domain" href="{{ path('panel_site_detail', {id: siteId}) }}">{{ site.domain|default('—') }}</a>
+              {% if site.aliases|default([]) is not empty %}
+                <span class="site-tile__aliases">{{ site.aliases is iterable ? site.aliases|join(', ') : site.aliases }}</span>
+              {% endif %}
+            </div>
+            <span class="bd bd--{{ site.is_active|default(false) ? 'ok' : 'muted' }}">{{ site.is_active|default(false) ? 'Активен' : 'Отключён' }}</span>
+          </div>
+          <div class="site-tile__meta">
+            <div><span class="label">Каталог</span><code>{{ site.root|default('—') }}</code></div>
+            <div><span class="label">PHP</span><span>{{ site.php_version|default('—') }}</span></div>
+            <div><span class="label">Шаблон</span><span>{{ site.preset_key|default('—') }}</span></div>
+            <div><span class="label">Владелец</span><span>{{ owner is not null ? (userOptions[owner]|default(owner)) : 'не назначен' }}</span></div>
+            <div><span class="label">Базы</span><span>{{ site.database_ids|default([])|length }}</span></div>
+          </div>
+          <div class="site-tile__foot">
+            <a class="btn btn--sm btn--primary" href="{{ path('panel_site_detail', {id: siteId}) }}">Открыть сайт</a>
+            {% if definition.update|default(false) %}
+              {% if is_granted('ROLE_ADMIN') %}
+              <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_edit', {section: 'sites', id: siteId}) }}">Изменить</a>
+              {% endif %}
+            {% endif %}
+            {% if site.https_enabled|default(false) %}<span class="bd bd--ok">HTTPS</span>{% endif %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+    {% if total|default(0) > limit|default(50) %}
+      <nav class="pager" aria-label="Страницы">
+        {% if offset|default(0) > 0 %}
+          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'sites', q: q|default(''), limit: limit|default(50), offset: max(0, offset - limit)}) }}">← Назад</a>
+        {% endif %}
+        <span class="u-muted">Показано {{ offset + 1 }}–{{ offset + items|length }} из {{ total }}</span>
+        {% if offset + items|length < total %}
+          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'sites', q: q|default(''), limit: limit|default(50), offset: offset + limit}) }}">Вперёд →</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% else %}
+    <div class="card"><div class="card__body"><div class="empty">
+      {% if q|default('') != '' %}По запросу «{{ q }}» сайты не найдены.{% else %}Сайтов пока нет. Нажмите «Создать сайт».{% endif %}
+    </div></div></div>
+  {% endif %}
+{% endblock %}

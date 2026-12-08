@@ -1,0 +1,13 @@
+// Package build holds version information injected at link time.
+package build
+
+// These variables are overridden with -ldflags "-X ...".
+var (
+	Version = "0.1.0"
+	Commit  = "unknown"
+	Date    = "unknown"
+)
+
+func Full() string {
+	return Version + " (commit " + Commit + ", built " + Date + ")"
+}

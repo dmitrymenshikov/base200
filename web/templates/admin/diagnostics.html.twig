@@ -1,0 +1,128 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}Диагностика — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Обзор</span> <span class="adm__crumb-sep">/</span> Диагностика{% endblock %}
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Диагностика</h1>
+      <p class="adm__page-sub">Проверки ядра, диска и заданий с прямыми переходами к исправлению</p>
+    </div>
+    <div class="adm__page-actions">
+      <a class="btn" href="{{ path('panel_home') }}">Метрики</a>
+      <a class="btn btn--primary" href="{{ path('panel_diagnostics') }}">Проверить снова</a>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert">Ядро недоступно: {{ error }}. Ниже — последнее известное состояние.</div>{% endif %}
+
+  <section class="card diag-summary" aria-labelledby="diag-summary-title">
+    <div class="card__head">
+      <h2 class="card__title" id="diag-summary-title">Состояние системы</h2>
+      <span class="card__sub">{{ status.version|default('—') }} · uptime {{ status.uptime_seconds|default(0)|number_format(0) }} c</span>
+    </div>
+    <div class="card__body">
+      {% if problems is empty %}
+        <div class="diag-verdict diag-verdict--ok"><span class="diag-verdict__mark"></span><strong>Всё работает</strong><span>Все проверки пройдены. Если сайт ведёт себя не так — посмотрите задания и события ниже.</span></div>
+      {% else %}
+        <div class="diag-verdict diag-verdict--warn"><span class="diag-verdict__mark"></span><strong>{{ problems|length }} {% if problems|length == 1 %}проблема требует внимания{% elseif problems|length < 5 %}проблемы требуют внимания{% else %}проблем требуют внимания{% endif %}</strong><span>Начните с пунктов ниже — у каждого есть переход к нужному разделу.</span></div>
+      {% endif %}
+      <ul class="diag-checks">
+        {% for check in checks %}
+          <li class="diag-check diag-check--{{ check.state }}">
+            <span class="diag-check__dot" aria-hidden="true"></span>
+            <div class="diag-check__text"><strong>{{ check.title }}</strong><span>{{ check.detail }}</span></div>
+            {% if check.link %}<a class="diag-check__link" href="{{ check.link }}">{{ check.link_label }}</a>{% else %}<span class="bd bd--{{ check.state == 'ok' ? 'ok' : (check.state == 'warn' ? 'wn' : 'dn') }}">{{ check.state == 'ok' ? 'норма' : (check.state == 'warn' ? 'внимание' : 'сбой') }}</span>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+
+  <div class="grid-2 diag-lower">
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">Задания</h2><a class="card__actions" href="{{ path('panel_resource_list', {section: 'jobs'}) }}">Все →</a></div>
+      <div class="card__body">
+        {% for job in jobs|slice(0, 8) %}
+          <div class="diag-row">
+            <span class="bd bd--{{ job.status|default('') == 'done' ? 'ok' : (job.status|default('') == 'failed' ? 'dn' : 'wn') }}">{{ job.status|default('')|b200_status }}</span>
+            <span class="diag-row__title">{{ job.type|default('') }} #{{ job.id|default('') }}</span>
+            <span class="u-muted">{{ job.created_at|default('')|b200_date }}</span>
+          </div>
+          {% if job.error|default('') %}<div class="hint u-danger diag-row__error">{{ job.error }}</div>{% endif %}
+        {% else %}<div class="empty">Заданий нет</div>{% endfor %}
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">События</h2><span class="card__sub">последние 50</span></div>
+      <div class="card__body">
+        {% for event in events|slice(0, 8) %}
+          <div class="diag-row">
+            <span class="audit__tone audit__tone--{{ event.level|default('info') }}"></span>
+            <span class="diag-row__title">{{ event.message|default('') }}</span>
+            <span class="u-muted">{{ event.time|default('')|b200_date }}</span>
+          </div>
+        {% else %}<div class="empty">Событий нет</div>{% endfor %}
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="card__head">
+      <h2 class="card__title">Сайты</h2>
+      <div class="card__actions">
+        {% for key, label in usageWindows %}
+          <a class="btn btn--sm {{ key == usageWindow ? 'btn--primary' : 'btn--ghost' }}" href="{{ path('panel_diagnostics', {window: key}) }}">{{ label }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="card__body card__body--flush">
+      {% if usageError is not null %}<div class="note note--warn">Статистика по сайтам недоступна: {{ usageError }}</div>{% endif %}
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Сайт</th><th>Запросы</th><th>4xx</th><th>5xx</th><th>Ошибки</th><th>Сред. время</th><th>CPU</th><th>Память</th><th>Диск</th></tr></thead>
+        <tbody>
+          {% for row in usage %}
+            <tr>
+              <td><a href="{{ path('panel_site_detail', {id: row.site_id}) }}">{{ row.domain }}</a></td>
+              <td>{{ row.requests|number_format(0, ',', ' ') }}</td>
+              <td>{{ row.errors_4xx|number_format(0, ',', ' ') }}</td>
+              <td>{% if row.errors_5xx|default(0) > 0 %}<span class="bd bd--dn">{{ row.errors_5xx|number_format(0, ',', ' ') }}</span>{% else %}0{% endif %}</td>
+              <td>{{ row.error_rate|default(0)|number_format(1, ',', '') }}%</td>
+              <td>{{ row.requests|default(0) > 0 ? row.avg_ms|default(0)|number_format(0, ',', '') ~ ' мс' : '—' }}</td>
+              <td>{{ row.cpu_percent|default(0)|number_format(1, ',', '') }}%</td>
+              <td>{{ row.rss_bytes|default(0)|b200_size }}</td>
+              <td>{{ row.disk_bytes|default(0)|b200_size }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="9"><div class="empty">Данных пока нет — статистика собирается с момента запуска ядра</div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+      <div class="hint" style="padding: 0 14px 12px">
+        Запросы и коды ответов берутся из журнала nginx за выбранный период, CPU и память — текущая нагрузка пула сайта,
+        диск — размер его каталога (обновляется раз в 5 минут). Сортировка: сначала сайты с 5xx, затем по числу запросов.
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">Сервисы</h2><a class="card__actions" href="{{ path('panel_resource_list', {section: 'services'}) }}">Управление →</a></div>
+    <div class="card__body card__body--flush">
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Сервис</th><th>Состояние</th><th>Порт</th></tr></thead>
+        <tbody>
+          {% for service in services %}
+            <tr>
+              <td>{{ service.name|default('—') }}</td>
+              <td>{% set state = service.status|default('unknown') %}<span class="bd bd--{{ state == 'active' ? 'ok' : (state == 'not_installed' ? 'muted' : 'dn') }}">{{ state == 'active' ? 'активен' : (state == 'not_installed' ? 'не установлен' : (state == 'inactive' ? 'остановлен' : 'неизвестно')) }}</span></td>
+              <td>{{ service.port|default('—') }}</td>
+            </tr>
+          {% else %}<tr><td colspan="3"><div class="empty">Сервисы не зарегистрированы</div></td></tr>{% endfor %}
+        </tbody>
+      </table></div>
+    </div>
+  </section>
+{% endblock %}

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ru"><head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Вход — Base200</title>
+  <link rel="stylesheet" href="/admin/admin.css?v={{ panel_version() }}">
+</head><body class="auth-body">
+  <div class="auth">
+    <aside class="auth__aside">
+      <div class="auth__brand">BASE200</div>
+      <div class="auth__pitch">
+        <h1>Управление хостингом.<br>Без лишнего.</h1>
+        <p>Сайты, базы данных, PHP, SSL и бэкапы — в одной панели, которая работает, даже если сервисы сайтов не работают.</p>
+      </div>
+      <div class="auth__foot">Системный сайт · недоступен клиентам</div>
+    </aside>
+    <main class="auth__panel">
+      <form class="auth__form" method="post" action="{{ path('panel_login') }}">
+        <h2 class="auth__title">Вход в панель</h2>
+        <p class="auth__sub">Используйте логин и пароль пользователя Base200</p>
+        {% if error %}<div class="note note--danger" role="alert">{{ error }}</div>{% endif %}
+        <div class="field">
+          <label class="label" for="username">Логин</label>
+          <input class="input" id="username" name="username" value="{{ last_username|default('') }}" autocomplete="username" required autofocus>
+        </div>
+        <div class="field">
+          <label class="label" for="password">Пароль</label>
+          <input class="input" id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button class="btn btn--primary btn--block" type="submit">Войти</button>
+      </form>
+    </main>
+  </div>
+</body></html>

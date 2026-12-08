@@ -1,0 +1,20 @@
+# One block per domain, following the structure of app-example/.
+security_controllers:
+    resource: '../../src/Security/Controller/'
+    type: attribute
+
+dashboard_controllers:
+    resource: '../../src/Dashboard/Controller/'
+    type: attribute
+
+resource_controllers:
+    resource: '../../src/Resource/Controller/'
+    type: attribute
+
+diagnostics_controllers:
+    resource: '../../src/Diagnostics/Controller/'
+    type: attribute
+
+php_controllers:
+    resource: '../../src/Php/Controller/'
+    type: attribute

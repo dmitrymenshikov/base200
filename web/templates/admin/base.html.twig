@@ -1,0 +1,84 @@
+{# Каркас системной админки. Тёмная тема в духе orca.dev: почти чёрный фон,
+   крупная типографика, тонкие границы, пилюлевидные контролы, сдержанный акцент.
+   Блоки: title, breadcrumb, topbar_right, page_head, body, body_end. #}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Base200{% endblock %}</title>
+  <link rel="stylesheet" href="/admin/admin.css?v={{ panel_version() }}">
+  {% block head %}{% endblock %}
+</head>
+<body{% block body_attrs %}{% endblock %}>
+  <a class="skip-link" href="#main-content">Перейти к содержимому</a>
+  <div class="adm">
+    <div class="adm__scrim" data-burger-close></div>
+    {% include 'admin/_partials/sidebar.html.twig' %}
+    <div class="adm__main">
+      <header class="adm__topbar">
+        <button class="btn btn--icon btn--ghost adm__burger" data-burger aria-expanded="false" aria-label="Меню">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        </button>
+        <div class="adm__crumb">{% block breadcrumb %}<span class="u-muted">Base200</span>{% endblock %}</div>
+        <div class="adm__topbar-right">
+          {% block topbar_right %}
+            {% if app.user %}
+              {% set sysload = panel_sysload() %}
+              <div class="sysload" data-sysload{% if not sysload.ok %} is-down{% endif %}>
+                <div class="sysload__item" tabindex="0" aria-label="Загрузка процессора">
+                  <span class="sysload__label">CPU</span>
+                  <span class="sysload__value" data-sysload-cpu>{% if sysload.ok %}{{ sysload.cpu|number_format(1, '.', '') }}%{% else %}—{% endif %}</span>
+                </div>
+                <div class="sysload__item" tabindex="0" aria-label="Использование памяти">
+                  <span class="sysload__label">ОЗУ</span>
+                  <span class="sysload__value" data-sysload-memory>{% if sysload.ok %}{{ panel_ratio(sysload.memory_used, sysload.memory_total) }}{% else %}—{% endif %}</span>
+                </div>
+                <div class="sysload__item" tabindex="0" aria-label="Свободное место на диске">
+                  <span class="sysload__label">ДИСК</span>
+                  <span class="sysload__value" data-sysload-disk>{% if sysload.ok %}{{ panel_ratio(sysload.disk_used, sysload.disk_total) }}{% else %}—{% endif %}</span>
+                </div>
+                <div class="sysload__pop" data-sysload-pop>
+                  <div class="sysload__pop-title">Нагрузка · 10 минут</div>
+                  <svg class="sysload__chart" viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label="График нагрузки CPU, памяти и диска">
+                    <line x1="0" y1="20" x2="240" y2="20" class="chart-grid"></line>
+                    <line x1="0" y1="40" x2="240" y2="40" class="chart-grid"></line>
+                    <polyline points="{{ sysload.chart.cpu }}" class="chart-line chart-line--cpu" data-sysload-cpu-line vector-effect="non-scaling-stroke"></polyline>
+                    <polyline points="{{ sysload.chart.memory }}" class="chart-line chart-line--mem" data-sysload-memory-line vector-effect="non-scaling-stroke"></polyline>
+                    <polyline points="{{ sysload.chart.disk }}" class="chart-line chart-line--disk" data-sysload-disk-line vector-effect="non-scaling-stroke"></polyline>
+                  </svg>
+                  <div class="sysload__legend">
+                    <span><i class="chart-key"></i>CPU <b data-sysload-cpu-small>{% if sysload.ok %}{{ sysload.cpu|number_format(1, '.', '') }}%{% else %}—{% endif %}</b></span>
+                    <span><i class="chart-key chart-key--mem"></i>ОЗУ <b data-sysload-memory-small>{% if sysload.ok %}{{ panel_ratio(sysload.memory_used, sysload.memory_total) }}{% else %}—{% endif %}</b></span>
+                    <span><i class="chart-key chart-key--disk"></i>Диск <b data-sysload-disk-small>{% if sysload.ok %}{{ panel_ratio(sysload.disk_used, sysload.disk_total) }}{% else %}—{% endif %}</b></span>
+                  </div>
+                </div>
+              </div>
+            {% endif %}
+          {% endblock %}
+        </div>
+      </header>
+      <main class="adm__content" id="main-content" tabindex="-1">
+        {% block page_head %}{% endblock %}
+        {% include 'admin/_partials/flashes.html.twig' %}
+        {% block body %}{% endblock %}
+      </main>
+    </div>
+  </div>
+  <dialog class="confirm" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <div class="confirm__card">
+      <h2 class="confirm__title" id="confirm-title">Подтверждение</h2>
+      <p class="confirm__message" id="confirm-message"></p>
+      <div class="confirm__actions">
+        <button class="btn" type="button" data-confirm-cancel>Отмена</button>
+        <button class="btn btn--primary" type="button" data-confirm-accept>Подтвердить</button>
+      </div>
+    </div>
+  </dialog>
+  <script src="/admin/admin.js?v={{ panel_version() }}"></script>
+  {% block scripts %}{% endblock %}
+  {% block body_end %}{% endblock %}
+</body>
+</html>

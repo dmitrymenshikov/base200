@@ -1,0 +1,1500 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Resource\Controller;
+
+use App\Core\CoreApi;
+use App\Core\Exception\CoreApiException;
+use App\Core\OneTimeSecret;
+use App\Resource\AbstractPanelController;
+use App\Resource\ResourceRegistry;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\Routing\Attribute\Route;
+
+final class ResourceController extends AbstractPanelController
+{
+    /** The eleven features accepted by PUT /api/v1/sites/{id}/features. */
+    private const FEATURES = [
+        'gzip' => 'Gzip', 'brotli' => 'Brotli', 'cache' => 'Кэш',
+        'hotlink' => 'Защита от горячих ссылок', 'error_pages' => 'Страницы ошибок',
+        'ip_whitelist' => 'Разрешённые IP', 'ip_blacklist' => 'Запрещённые IP',
+        'rate_limit' => 'Ограничение частоты', 'basic_auth' => 'Basic Auth',
+        'redirect' => 'Перенаправления', 'maintenance' => 'Режим обслуживания',
+    ];
+
+    /** Short explanations shown in each feature's settings dialog. */
+    private const FEATURE_DESCRIPTIONS = [
+        'gzip' => 'Сжимает HTML, CSS, JS и JSON перед отправкой браузеру: страницы открываются быстрее и расходуют меньше трафика. Чем выше уровень сжатия, тем меньше файл, но больше нагрузка на CPU. Настройка min_length задаёт минимальный размер ответа в байтах, который стоит сжимать.',
+        'brotli' => 'Более современный алгоритм сжатия (от Google): обычно даёт файлы меньше, чем gzip. Требует модуля ngx_brotli в nginx и поддержки браузером; браузеры используют Brotli в основном по HTTPS. Если модуль не установлен, применение конфигурации завершится ошибкой.',
+        'cache' => 'Выставляет заголовок Expires: браузер и промежуточные кэши хранят статику указанное время и не запрашивают её заново. Примеры значений: 1h, 1d, 7d, 30d, 1y.',
+        'hotlink' => 'Защита от горячих ссылок: если запрос приходит с чужого домена, nginx возвращает 403. Здесь перечислены домены, которым можно брать файлы сайта; none — запросы вообще без заголовка Referer.',
+        'error_pages' => 'Включает собственные страницы ошибок: 404 → /404.html, ошибки 5xx → /50x.html из каталога сайта. Без этой опции nginx всё равно возвращает правильные коды 404/500, но показывает встроенную страницу nginx, а не вашу.',
+        'ip_whitelist' => 'Пускает на сайт только перечисленные IP-адреса и подсети, всем остальным возвращает 403. Удобно закрыть сайт или админку от внешнего доступа.',
+        'ip_blacklist' => 'Запрещает перечисленным IP-адресам и подсетям доступ к сайту; остальные адреса работают как обычно.',
+        'rate_limit' => 'Ограничивает частоту запросов с одного IP: не более 10 запросов в секунду плюс заданный burst. Защищает от наплыва запросов и простых DDoS-атак.',
+        'basic_auth' => 'Включает HTTP Basic Auth: пока не введёте логин и пароль, сайт не откроется. Данные хранятся в htpasswd; пароль нигде не показывается — оставьте поле пустым, чтобы не менять сохранённый.',
+        'redirect' => 'На все запросы сайта возвращает код перенаправления и адрес назначения. 301/308 — постоянный переход, 302/307 — временный. Для точечных правил используйте раздел «Перенаправления».',
+        'maintenance' => 'Временно закрывает сайт: на все запросы возвращается 503 Service Unavailable. Используйте во время обновлений, чтобы посетители видели заглушку вместо недостроенного сайта.',
+    ];
+
+    /**
+     * Per-feature settings shown in its popup. Keys/defaults mirror
+     * internal/sites/render.go::featureSnippet so the values map 1:1 to the
+     * generated nginx directives. Features with no entry have no extra fields.
+     */
+    private const FEATURE_SETTINGS = [
+        'gzip' => [
+            'level' => ['label' => 'Уровень сжатия (1–9)', 'default' => '6', 'type' => 'number', 'min' => 1, 'max' => 9],
+            'min_length' => ['label' => 'Минимальный размер ответа, байт', 'default' => '256', 'type' => 'number', 'min' => 0, 'max' => 1000000],
+        ],
+        'brotli' => [
+            'quality' => ['label' => 'Качество сжатия (1–11)', 'default' => '6', 'type' => 'number', 'min' => 1, 'max' => 11],
+        ],
+        'cache' => [
+            'expires' => ['label' => 'Срок кэширования', 'default' => '1d', 'placeholder' => '1d, 2h, 30m'],
+        ],
+        'hotlink' => [
+            'domains' => ['label' => 'Разрешённые домены', 'default' => 'localhost', 'placeholder' => 'example.com www.example.com'],
+        ],
+        'error_pages' => [
+            'not_found' => ['label' => 'Страница 404', 'default' => '/404.html', 'placeholder' => '/404.html'],
+            'server_error' => ['label' => 'Страница 5xx', 'default' => '/50x.html', 'placeholder' => '/50x.html'],
+        ],
+        'ip_whitelist' => [
+            'list' => ['label' => 'Разрешённые IP (через запятую)', 'default' => '127.0.0.1', 'placeholder' => '127.0.0.1, 10.0.0.0/8'],
+        ],
+        'ip_blacklist' => [
+            'list' => ['label' => 'Запрещённые IP (через запятую)', 'default' => '', 'placeholder' => '10.0.0.5'],
+        ],
+        'rate_limit' => [
+            'burst' => ['label' => 'Burst запросов', 'default' => '10', 'type' => 'number', 'min' => 1, 'max' => 1000],
+        ],
+        'basic_auth' => [
+            'user' => ['label' => 'Пользователь', 'default' => '', 'placeholder' => 'Имя пользователя'],
+            'password' => ['label' => 'Пароль', 'default' => '', 'type' => 'password', 'placeholder' => 'Оставьте пустым, чтобы не менять'],
+        ],
+        'redirect' => [
+            'code' => ['label' => 'Код ответа', 'default' => '301', 'type' => 'select',
+                'options' => ['301' => '301 — постоянно', '302' => '302 — временно', '307' => '307 — временно', '308' => '308 — постоянно']],
+            'url' => ['label' => 'Адрес назначения', 'default' => '/', 'placeholder' => '/'],
+        ],
+    ];
+
+    public function __construct(
+        CoreApi $core,
+        private readonly ResourceRegistry $registry,
+        private readonly OneTimeSecret $secrets,
+    ) {
+        parent::__construct($core);
+    }
+
+    #[Route('/r/{section}', name: 'panel_resource_list', methods: ['GET'])]
+    public function list(Request $request, string $section): Response
+    {
+        $definition = $this->definition($section);
+        if (null === $definition) {
+            throw $this->createNotFoundException('Unknown section');
+        }
+        $this->denyIfAdminOnly($definition);
+        $context = $this->contextParams($request);
+        $needParent = $this->missingParent($definition, $context);
+        $result = ['ok' => true, 'data' => []];
+        if (null === $needParent) {
+            $result = $this->safeCall('GET', $this->path($definition, $request));
+        }
+        $data = $result['data'];
+        $items = [];
+        if ($result['ok']) {
+            if ($this->isList($data)) {
+                $items = $data;
+            } elseif ([] !== $data) {
+                $items = [$data]; // key/value view (system/config, banned IPs)
+            }
+        }
+        $columns = $definition['columns'] ?? [];
+        if ([] === $columns && [] !== $items) {
+            $columns = array_slice(array_keys($this->scalarRow($items[0])), 0, 7);
+        }
+        $page = $this->paginate($items, $request);
+        $siteOptions = $this->options('/api/v1/sites', 'id', 'domain');
+        $userOptions = $this->options('/api/v1/users', 'id', 'username');
+        $serviceJobs = 'services' === $section ? $this->serviceJobs() : [];
+        $featureState = [];
+        if ('features' === $section && null === $needParent) {
+            foreach ($items as $row) {
+                if (\is_array($row) && isset($row['feature'])) {
+                    $featureState[(string) $row['feature']] = !empty($row['enabled']);
+                }
+            }
+        }
+
+        $secret = $this->secrets->take($request);
+        // Creating sites is an administrative action unless the account is
+        // explicitly allowed to; the button must reflect that.
+        $canCreate = (bool) ($definition['create'] ?? false);
+        if ($canCreate && ($definition['create_requires_admin'] ?? false) && !$this->isGranted('ROLE_ADMIN')) {
+            $canCreate = 'sites' === $section && (bool) ($this->myQuotas()['can_create_sites'] ?? false);
+        }
+        // Sites are shown as cards with one clear way in: the site card opens
+        // its detail page. PHP versions and CLI tools have their own admin
+        // views because a table cannot express install/module state.
+        $template = match ($section) {
+            'sites' => 'admin/site/list.html.twig',
+            'php' => 'admin/php/list.html.twig',
+            'tools' => 'admin/tools/list.html.twig',
+            default => 'admin/resource/list.html.twig',
+        };
+        $response = $this->render($template, [
+            'active' => $section,
+            'section' => $section,
+            'definition' => $definition,
+            'items' => $page['items'],
+            'total' => $page['total'],
+            'q' => $page['q'],
+            'sort' => $page['sort'],
+            'dir' => $page['dir'],
+            'limit' => $page['limit'],
+            'offset' => $page['offset'],
+            'query' => $page['query'],
+            'columns' => $columns,
+            'error' => $result['ok'] ? null : $result['error'],
+            'needParent' => $needParent,
+            'site' => $request->query->get('site'),
+            'user' => $request->query->get('user'),
+            'db' => $request->query->get('db'),
+            'current_item_id' => $request->query->get('site', $request->query->get('user', $request->query->get('db', ''))),
+            'siteOptions' => $siteOptions,
+            'userOptions' => $userOptions,
+            // Foreign keys are shown as names, not raw numeric ids.
+            'labels' => [
+                'user_id' => $userOptions, 'owner_id' => $userOptions,
+                'owner_ids' => $userOptions, 'site_id' => $siteOptions,
+                'site_ids' => $siteOptions,
+            ],
+            'dbOptions' => $this->options('/api/v1/databases', 'id', ['name', 'engine']),
+            'policyOptions' => $this->options('/api/v1/backups/policies', 'id', 'name'),
+            'serviceJobs' => $serviceJobs,
+            'serviceJobsActive' => $this->hasActiveServiceJob($serviceJobs),
+            'phpJobs' => 'php' === $section ? $this->phpJobs() : [],
+            'toolJobs' => 'tools' === $section ? $this->toolJobs() : [],
+            'featureNames' => self::FEATURES,
+            'featureState' => $featureState,
+            'oneTimeSecret' => $secret,
+            'canCreate' => $canCreate,
+            'quotas' => 'sites' === $section ? $this->myQuotas() : [],
+        ]);
+        // The plaintext credential never touches panel_sessions: it lives in
+        // one short-lived cookie and is expired on this very response.
+        if (null !== $secret) {
+            $this->secrets->clear($response);
+        }
+
+        return $response;
+    }
+
+    /**
+     * One site, everything about it in one place: bindings, features,
+     * redirects, Basic Auth and backups. Details never live in list filters.
+     */
+    #[Route('/r/sites/{id}', name: 'panel_site_detail', methods: ['GET'], requirements: ['id' => '\d+'])]
+    public function detail(Request $request, string $id): Response
+    {
+        $definition = $this->definition('sites');
+        if (null === $definition) {
+            throw $this->createNotFoundException('Unknown section');
+        }
+        $this->denyIfAdminOnly($definition);
+        $siteId = $this->safeNumericId($id);
+        $loaded = $this->safeCall('GET', '/api/v1/sites/'.$siteId);
+        if (!$loaded['ok'] || !\is_array($loaded['data']) || [] === $loaded['data']) {
+            throw $this->createNotFoundException($loaded['error'] ?? 'Сайт не найден');
+        }
+
+        $bound = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/databases');
+        $boundIds = $bound['ok'] && \is_array($bound['data']) ? array_map('intval', $bound['data']) : [];
+        $databasesResult = $this->safeCall('GET', '/api/v1/databases');
+        $databaseRows = $databasesResult['ok'] && \is_array($databasesResult['data']) ? $databasesResult['data'] : [];
+        $databases = [];
+        foreach ($databaseRows as $row) {
+            if (\is_array($row) && isset($row['id'])) {
+                $databases[(int) $row['id']] = $row;
+            }
+        }
+
+        $featuresResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/features');
+        $featureState = [];
+        $featureSettings = [];
+        foreach ($featuresResult['ok'] && \is_array($featuresResult['data']) ? $featuresResult['data'] : [] as $row) {
+            if (!\is_array($row) || !isset($row['feature'])) {
+                continue;
+            }
+            $name = (string) $row['feature'];
+            $featureState[$name] = !empty($row['enabled']);
+            $featureSettings[$name] = \is_array($row['settings'] ?? null) ? $row['settings'] : [];
+        }
+
+        $list = fn (string $path): array => $this->listFromApi($path);
+        $redirects = $list('/api/v1/sites/'.$siteId.'/redirects');
+        $basicAuth = $list('/api/v1/sites/'.$siteId.'/basic-auth');
+        $usageResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/usage');
+        $usage = $usageResult['ok'] && \is_array($usageResult['data']) ? $usageResult['data'] : [];
+
+        $cronJobs = array_values(array_filter(
+            $list('/api/v1/cron'),
+            static fn (array $row): bool => (int) ($row['site_id'] ?? 0) === $siteId,
+        ));
+        $certificate = null;
+        foreach ($list('/api/v1/ssl/certificates') as $cert) {
+            $certSite = (int) ($cert['site_id'] ?? 0);
+            if ($certSite === $siteId) {
+                $certificate = $cert;
+                break;
+            }
+        }
+        $logAccessPath = '/var/log/nginx/'.(string) ($loaded['data']['name'] ?? '').'.access.log';
+        $logErrorPath = '/var/log/nginx/'.(string) ($loaded['data']['name'] ?? '').'.error.log';
+
+        $policiesResult = $this->safeCall('GET', '/api/v1/backups/policies');
+        $policyIds = [];
+        foreach ($policiesResult['ok'] && \is_array($policiesResult['data']) ? $policiesResult['data'] : [] as $policy) {
+            if (!\is_array($policy) || !isset($policy['id'])) {
+                continue;
+            }
+            $siteIds = $policy['site_ids'] ?? [];
+            if (!\is_array($siteIds)) {
+                $siteIds = array_filter(array_map('trim', explode(',', (string) $siteIds)));
+            }
+            if (\in_array($siteId, array_map('intval', $siteIds), true)) {
+                $policyIds[] = (int) $policy['id'];
+            }
+        }
+        $backups = [];
+        if ([] !== $policyIds) {
+            $backupsResult = $this->safeCall('GET', '/api/v1/backups');
+            foreach ($backupsResult['ok'] && \is_array($backupsResult['data']) ? $backupsResult['data'] : [] as $backup) {
+                if (\is_array($backup) && \in_array((int) ($backup['policy_id'] ?? 0), $policyIds, true)) {
+                    $backups[] = $backup;
+                }
+            }
+        }
+
+        $backupStats = [
+            'count' => \count($backups),
+            'last_at' => '',
+            'last_size' => 0,
+            'total_bytes' => 0,
+        ];
+        foreach ($backups as $backup) {
+            $backupStats['total_bytes'] += (int) ($backup['size_bytes'] ?? 0);
+            $created = (string) ($backup['created_at'] ?? '');
+            if ('' !== $created && $created > $backupStats['last_at']) {
+                $backupStats['last_at'] = $created;
+                $backupStats['last_size'] = (int) ($backup['size_bytes'] ?? 0);
+            }
+        }
+
+        $secret = $this->secrets->take($request);
+        $response = $this->render('admin/site/detail.html.twig', [
+            'active' => 'sites',
+            'site' => $loaded['data'],
+            'siteId' => $siteId,
+            'boundDbIds' => $boundIds,
+            'boundDbSet' => array_fill_keys(array_map('strval', $boundIds), true),
+            'databases' => $databases,
+            'dbOptions' => $this->options('/api/v1/databases', 'id', ['name', 'engine']),
+            'userOptions' => $this->options('/api/v1/users', 'id', 'username'),
+            'featureNames' => self::FEATURES,
+            'featureState' => $featureState,
+            'featureSettings' => $featureSettings,
+            'featureSchemas' => self::FEATURE_SETTINGS,
+            'featureDescriptions' => self::FEATURE_DESCRIPTIONS,
+            // Ubuntu nginx has no ngx_brotli in the default build; show a
+            // clear warning instead of letting the operator break the vhost.
+            'brotliAvailable' => [] !== glob('/etc/nginx/modules-enabled/*brotli*'),
+            'redirects' => $redirects,
+            'basicAuth' => $basicAuth,
+            'cronJobs' => $cronJobs,
+            'certificate' => $certificate,
+            'logAccessPath' => $logAccessPath,
+            'logErrorPath' => $logErrorPath,
+            'usage' => $usage,
+            'dbBytes' => max(0, (int) ($usage['total_bytes'] ?? 0) - (int) ($usage['site_bytes'] ?? 0)),
+            'backups' => array_slice($backups, 0, 5),
+            'backupStats' => $backupStats,
+            'error' => $loaded['ok'] ? null : $loaded['error'],
+            'oneTimeSecret' => $secret,
+        ]);
+        if (null !== $secret) {
+            $this->secrets->clear($response);
+        }
+
+        return $response;
+    }
+
+    /** Access/error log tail for one site (FastPanel-style "Журналы"). */
+    #[Route('/r/sites/{id}/logs', name: 'panel_site_logs', methods: ['GET'], requirements: ['id' => '\d+'])]
+    public function logs(Request $request, string $id): Response
+    {
+        $siteId = $this->safeNumericId($id);
+        $loaded = $this->safeCall('GET', '/api/v1/sites/'.$siteId);
+        if (!$loaded['ok'] || !\is_array($loaded['data']) || [] === $loaded['data']) {
+            throw $this->createNotFoundException($loaded['error'] ?? 'Сайт не найден');
+        }
+        $file = 'error' === $request->query->get('file') ? 'error' : 'access';
+        $result = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/logs?file='.$file.'&lines=300');
+        $payload = $result['ok'] && \is_array($result['data']) ? $result['data'] : [];
+
+        return $this->render('admin/site/logs.html.twig', [
+            'active' => 'sites',
+            'site' => $loaded['data'],
+            'siteId' => $siteId,
+            'file' => $file,
+            'lines' => \is_array($payload['lines'] ?? null) ? $payload['lines'] : [],
+            'path' => (string) ($payload['path'] ?? ''),
+            'error' => $result['ok'] ? null : $result['error'],
+        ]);
+    }
+
+    /** Per-site log rotation policy: frequency, retention and size ceiling. */
+    #[Route('/r/sites/{id}/logs/settings', name: 'panel_site_logs_settings', methods: ['POST'], requirements: ['id' => '\d+'])]
+    public function saveLogSettings(Request $request, string $id): Response
+    {
+        // Rotation protects the server's disk, so it stays an operator setting.
+        if (!$this->isGranted('ROLE_ADMIN')) {
+            throw $this->createAccessDeniedException('Настройки журналов доступны только администратору');
+        }
+        $this->requireCsrf($request, 'resource');
+        $siteId = $this->safeNumericId($id);
+        $file = 'error' === $request->request->get('file') ? 'error' : 'access';
+        try {
+            $this->call('PUT', '/api/v1/sites/'.$siteId.'/log-settings', [
+                'rotate' => (string) $request->request->get('log_rotate', 'daily'),
+                'keep' => (int) $request->request->get('log_keep', 5),
+                'max_mb' => (int) $request->request->get('log_max_mb', 100),
+            ]);
+            $this->addFlash('success', 'Настройки журналов сохранены');
+        } catch (CoreApiException $e) {
+            $this->addFlash('error', 'Не удалось сохранить настройки журналов: '.$e->getMessage());
+        }
+
+        return $this->redirectToRoute('panel_site_logs', ['id' => $siteId, 'file' => $file]);
+    }
+
+    #[Route('/r/{section}/new', name: 'panel_resource_new', methods: ['GET', 'POST'])]
+    public function create(Request $request, string $section): Response
+    {
+        $definition = $this->definition($section);
+        if (null === $definition || !($definition['create'] ?? false)) {
+            throw $this->createNotFoundException('Section does not support creation');
+        }
+        $this->denyIfAdminOnly($definition);
+        // Creation itself is gated the same way as the button in the list.
+        if (($definition['create_requires_admin'] ?? false) && !$this->isGranted('ROLE_ADMIN')
+            && !('sites' === $section && (bool) ($this->myQuotas()['can_create_sites'] ?? false))) {
+            throw $this->createAccessDeniedException('Создание в этом разделе доступно только администратору');
+        }
+        $this->requireCsrf($request, 'resource');
+        $context = $this->contextParams($request);
+        if (null !== $needParent = $this->missingParent($definition, $context)) {
+            return $this->redirectToRoute('panel_resource_list', ['section' => $needParent]);
+        }
+        $definition = $this->visibleFields($definition);
+        $definition = $this->withOptions($definition);
+
+        $values = [];
+        foreach ($definition['fields'] ?? [] as $field) {
+            $values[$field['name']] = match ($field['type'] ?? 'text') {
+                'checkbox' => false,
+                'multi', 'owner' => [],
+                default => '',
+            };
+        }
+        if ('databases' === $section) {
+            $values['engine'] = 'postgresql';
+        }
+        if ('db-users' === $section) {
+            $values['privileges'] = 'all';
+        }
+        if ('sites' === $section) {
+            $values['custom_index'] = 'index.php';
+        }
+        if ('users' === $section) {
+            $values['role'] = 'user';
+            $values['is_active'] = true;
+        }
+        $error = null;
+        if ('POST' === $request->getMethod()) {
+            $values = $this->formValues($request, $definition);
+            $values = $this->postProcess($section, $values);
+            try {
+                $created = $this->call('POST', $this->path($definition, $request), $values);
+                $this->addFlash('success', 'Запись создана');
+                if ('sites' === $section) {
+                    $this->addFlash('paths', $this->sitePathsFlash($created));
+                }
+                if ('databases' === $section && isset($created['id'])) {
+                    // The database already exists; a failed site binding must
+                    // not be reported as "creation failed". Keep the object
+                    // and surface the binding problem separately.
+                    try {
+                        $this->syncDatabaseSites((int) $created['id'], $values['site_ids'] ?? []);
+                    } catch (CoreApiException $e) {
+                        $this->addFlash('error', 'База создана, но привязка к сайтам не удалась: '.$e->getMessage());
+                    }
+                }
+                $redirect = $this->redirectToRoute('panel_resource_list', ['section' => $section] + $context);
+                if (null !== $secret = $this->createdSecret($section, $created, $request)) {
+                    $this->secrets->set($redirect, $secret);
+                }
+
+                return $redirect;
+            } catch (CoreApiException $e) {
+                $error = $e->getMessage();
+            }
+        }
+
+        return $this->render('admin/resource/form.html.twig', [
+            'active' => $section,
+            'section' => $section,
+            'definition' => $definition,
+            'values' => $values,
+            'itemId' => null,
+            'error' => $error,
+        ] + $context);
+    }
+
+    #[Route('/r/{section}/{id}/edit', name: 'panel_resource_edit', methods: ['GET', 'POST'])]
+    public function edit(Request $request, string $section, string $id): Response
+    {
+        $definition = $this->definition($section);
+        if (null === $definition) {
+            throw $this->createNotFoundException('Unknown section');
+        }
+        $this->denyIfAdminOnly($definition);
+        $this->requireCsrf($request, 'resource');
+        $context = $this->contextParams($request);
+        if (null !== $needParent = $this->missingParent($definition, $context)) {
+            return $this->redirectToRoute('panel_resource_list', ['section' => $needParent]);
+        }
+        $definition = $this->visibleFields($definition);
+        $definition = $this->withOptions($definition);
+
+        $itemPath = $this->itemPath($definition, $request, $id);
+        $loaded = $this->safeCall('GET', $itemPath);
+        if (!$loaded['ok'] && !($definition['object'] ?? false)) {
+            throw $this->createNotFoundException($loaded['error'] ?? 'Record not found');
+        }
+        $values = $this->normalizeValues($definition, $this->scalarRow($loaded['data']));
+        // Breadcrumbs must show a human-readable title, not the route ID.
+        $labelField = $definition['label'] ?? 'name';
+        $itemLabel = (string) ($values[$labelField] ?? ($values['domain'] ?? ($values['username'] ?? ($values['name'] ?? $id))));
+        $error = null;
+        // Service ports must not collide with the panel, the remote API, SSH
+        // or another service. Show occupied ports next to the field.
+        $reservedPorts = [];
+        if ('services' === $section) {
+            $reservedPorts = $this->reservedPorts($id, (int) ($values['port'] ?? 0));
+            $labels = [];
+            foreach ($reservedPorts as $port => $label) {
+                $labels[] = $port.' ('.$label.')';
+            }
+            foreach ($definition['fields'] as &$field) {
+                if ('port' === $field['name']) {
+                    $field['hint'] = \trim(($field['hint'] ?? '').' Занятые порты: '.implode(', ', $labels));
+                }
+            }
+            unset($field);
+        }
+        if ('POST' === $request->getMethod()) {
+            $posted = $this->formValues($request, $definition);
+            // Identity fields (e.g. a site's domain) are fixed at creation,
+            // and create-only fields (the initial index.php content) are not
+            // part of the edit form. Drop forged values too, so a crafted POST
+            // cannot rename a live site or overwrite its entry point.
+            foreach ($definition['fields'] ?? [] as $field) {
+                if (!empty($field['immutable']) || !empty($field['create_only'])) {
+                    unset($posted[$field['name']]);
+                }
+            }
+            if ('services' === $section && isset($posted['port']) && isset($reservedPorts[(int) $posted['port']])) {
+                $port = (int) $posted['port'];
+                $values['port'] = $port; // keep the rejected value visible
+                $error = \sprintf('Порт %d уже занят: %s. Выберите другой порт.', $port, $reservedPorts[$port]);
+                $posted = [];
+            }
+            // PATCH must contain only changed fields: re-sending an unchanged
+            // database name would make the core call `ALTER DATABASE ... RENAME`
+            // with the same name and fail.
+            $desiredSiteIds = $posted['site_ids'] ?? null;
+            if ('databases' === $section) {
+                unset($posted['site_ids']);
+            }
+            $changed = [];
+            foreach ($posted as $key => $value) {
+                // An empty password in an edit form means "keep the current
+                // one" - never send it to the API, where it would fail the
+                // minimum length check.
+                if ('password' === $key && '' === $value) {
+                    continue;
+                }
+                $current = $values[$key] ?? null;
+                if (\is_array($value)) {
+                    if ($value !== $current && [] !== $value) {
+                        $changed[$key] = $value;
+                    }
+                } elseif (('' !== $value || 'ssh_public_key' === $key
+                    || ('sftp' === $section && 'public_key' === $key)) && (string) $value !== (string) $current) {
+                    $changed[$key] = $value;
+                }
+            }
+            if (null === $error) {
+                try {
+                    if ([] !== $changed) {
+                        $this->call('PATCH', $itemPath, $changed);
+                    }
+                    if ('databases' === $section && null !== $desiredSiteIds) {
+                        $this->syncDatabaseSites($this->safeNumericId($id), $desiredSiteIds);
+                    }
+                    $this->addFlash('success', 'Изменения сохранены');
+
+                    return $this->redirectToRoute('panel_resource_list', ['section' => $section] + $context);
+                } catch (CoreApiException $e) {
+                    $error = $e->getMessage();
+                }
+            }
+        }
+
+        return $this->render('admin/resource/form.html.twig', [
+            'active' => $section,
+            'section' => $section,
+            'definition' => $definition,
+            'values' => $values,
+            'itemId' => $id,
+            'itemLabel' => $itemLabel,
+            'error' => $error,
+        ] + $context);
+    }
+
+    #[Route('/r/{section}/{id}/delete', name: 'panel_resource_delete', methods: ['POST'])]
+    public function delete(Request $request, string $section, string $id): Response
+    {
+        $definition = $this->definition($section);
+        if (null === $definition || !($definition['delete'] ?? false)) {
+            throw $this->createNotFoundException('Section does not support deletion');
+        }
+        $this->denyIfAdminOnly($definition);
+        $this->requireCsrf($request, 'delete');
+        try {
+            $this->call('DELETE', $this->itemPath($definition, $request, $id));
+            $this->addFlash('success', 'Запись удалена');
+        } catch (CoreApiException $e) {
+            $this->addFlash('error', $e->getMessage());
+        }
+
+        return $this->redirectToRoute('panel_resource_list', ['section' => $section] + $this->contextParams($request));
+    }
+
+    #[Route('/r/{section}/{id}/{action}', name: 'panel_resource_action', methods: ['POST'])]
+    public function action(Request $request, string $section, string $id, string $action): Response
+    {
+        $definition = $this->definition($section);
+        if (null === $definition) {
+            throw $this->createNotFoundException('Unknown section');
+        }
+        $this->denyIfAdminOnly($definition);
+        $this->requireCsrf($request, 'action');
+        $context = $this->contextParams($request);
+        $secret = null;
+        try {
+            if ('sites' === $section && 'apply' === $action) {
+                $this->call('POST', '/api/v1/sites/'.$this->safeNumericId($id).'/apply');
+                $this->addFlash('success', 'Конфигурация сайта пересобрана и применена');
+            } elseif ('sites' === $section && 'databases' === $action) {
+                $ids = array_values(array_unique(array_filter(array_map('intval', $request->request->all('db_ids')))));
+                $this->call('PUT', '/api/v1/sites/'.$this->safeNumericId($id).'/databases', $ids);
+                $this->addFlash('success', 'Привязка баз данных сохранена');
+            } elseif ('sites' === $section && 'ssl' === $action) {
+                $this->issueCertificate($this->safeNumericId($id));
+            } elseif ('sites' === $section && 'backup' === $action) {
+                $this->quickBackup($this->safeNumericId($id));
+            } elseif ('sites' === $section && 'maintenance' === $action) {
+                $this->toggleMaintenance($this->safeNumericId($id));
+            } elseif ('ssl' === $section && 'issue' === $action) {
+                $this->issueCertificate($this->safeNumericId((string) $request->request->get('site_id', $id)));
+            } elseif ('ssl' === $section && 'renew' === $action) {
+                $this->call('POST', '/api/v1/ssl/renew', ['dry_run' => false]);
+                $this->addFlash('success', 'Сертификаты проверены и обновлены');
+            } elseif ('ssl' === $section && 'revoke' === $action) {
+                $this->call('POST', '/api/v1/ssl/revoke', ['id' => $this->safeNumericId($id)]);
+                $this->addFlash('success', 'Сертификат отозван');
+            } elseif ('backups' === $section && 'panel' === $action) {
+                // Panel state contains every user's data: only the main admin
+                // may take a snapshot, even though the archive list is shared.
+                if (!$this->isGranted('ROLE_ADMIN')) {
+                    $this->addFlash('error', 'Снимок панели доступен только администратору');
+                } else {
+                    $this->call('POST', '/api/v1/system/backups');
+                    $this->addFlash('success', 'Снимок панели поставлен в очередь');
+                }
+            } elseif ('backups' === $section && 'run' === $action) {
+                $policyId = (string) $request->request->get('policy_id', $id);
+                $this->call('POST', '/api/v1/backups/run', ['policy_id' => $this->safeNumericId($policyId)]);
+                $this->addFlash('success', 'Бэкап поставлен в очередь');
+            } elseif ('backups' === $section && 'restore' === $action) {
+                $this->call('POST', '/api/v1/backups/restore', ['backup_id' => $this->safeNumericId($id)]);
+                $this->addFlash('success', 'Восстановление поставлено в очередь');
+            } elseif ('backups' === $section && 'remove' === $action) {
+                // `/backups/{id}/delete` is claimed by the generic delete route,
+                // so archive removal uses its own action name.
+                $this->call('DELETE', '/api/v1/backups/archive/'.$this->safeNumericId($id));
+                $this->addFlash('success', 'Архив удалён');
+            } elseif ('features' === $section && 'save' === $action) {
+                $this->saveFeatures($this->safeNumericId((string) ($context['site'] ?? $id)), $request);
+            } elseif ('presets' === $section && 'clone' === $action) {
+                $dup = $this->call('POST', '/api/v1/presets/'.$this->safeNumericId($id).'/duplicate');
+                $this->addFlash('success', 'Шаблон склонирован: '.($dup['key'] ?? '').'. Теперь его можно редактировать.');
+            } elseif ('presets' === $section && 'restore' === $action) {
+                $result = $this->call('POST', '/api/v1/presets/restore-defaults');
+                $this->addFlash('success', 'Системные шаблоны восстановлены (изменено: '.(int) ($result['restored'] ?? 0).')');
+            } elseif ('sftp' === $section && 'reset-password' === $action) {
+                $reset = $this->call('POST', '/api/v1/sftp/'.$this->safeNumericId($id).'/reset-password');
+                $secret = [
+                    'title' => 'Пароль FTP-доступа сброшен',
+                    'rows' => [
+                        'Логин' => (string) ($reset['username'] ?? ''),
+                        'Новый пароль (показывается один раз)' => (string) ($reset['password'] ?? ''),
+                        'Сервер' => $request->getHost(),
+                        'Порт' => '22',
+                        'Каталог при входе' => (string) ($reset['home'] ?? ''),
+                    ],
+                ];
+                $this->addFlash('success', 'Пароль обновлён');
+            } elseif ('tools' === $section) {
+                $this->toolAction($id, $action);
+            } elseif ('services' === $section) {
+                $this->serviceAction($id, $action);
+            } elseif (isset($definition['row_toggle']) && \is_array($definition['row_toggle'])
+                && \in_array($action, ['enable', 'disable'], true)) {
+                // Row-level on/off switch (PHP versions): one PATCH of the
+                // registry-declared boolean field, no edit form.
+                $toggle = $definition['row_toggle'];
+                $this->call('PATCH', $this->itemPath($definition, $request, $id), [$toggle['field'] => 'enable' === $action]);
+                $this->addFlash('success', 'enable' === $action
+                    ? (string) ($toggle['on'] ?? 'Включено').': '.$id
+                    : (string) ($toggle['off'] ?? 'Отключено').': '.$id);
+            } else {
+                $this->addFlash('error', 'Неизвестное действие');
+            }
+        } catch (CoreApiException $e) {
+            $this->addFlash('error', $e->getMessage());
+        }
+
+        // Actions started from the site page must land back on that page.
+        $siteActions = ['sites' => ['apply', 'ssl', 'databases', 'backup', 'maintenance'], 'features' => ['save']];
+        $siteId = 0;
+        if (isset($siteActions[$section]) && \in_array($action, $siteActions[$section], true)) {
+            $siteId = 'features' === $section
+                ? (int) ($context['site'] ?? 0)
+                : (ctype_digit($id) ? (int) $id : 0);
+        }
+        $redirect = $siteId > 0
+            ? $this->redirectToRoute('panel_site_detail', ['id' => $siteId])
+            : $this->redirectToRoute('panel_resource_list', ['section' => $section] + $context);
+        if (null !== $secret) {
+            $this->secrets->set($redirect, $secret);
+        }
+
+        return $redirect;
+    }
+
+    /** Streams a finished archive from the core to the operator's browser. */
+    #[Route('/r/backups/{id}/download', name: 'panel_backup_download', methods: ['GET'], requirements: ['id' => '\d+'])]
+    public function backupDownload(string $id): Response
+    {
+        $this->denyAccessUnlessGranted('ROLE_ADMIN');
+        $backupID = (int) $id;
+        $tmp = tempnam(sys_get_temp_dir(), 'b200-backup-');
+        if (false === $tmp) {
+            $this->addFlash('error', 'Не удалось подготовить файл для скачивания.');
+
+            return $this->redirectToRoute('panel_resource_list', ['section' => 'backups']);
+        }
+        try {
+            $this->core->downloadToFile('/api/v1/backups/archive/'.$backupID.'/download', $tmp, $this->operator()?->coreToken);
+        } catch (CoreApiException $e) {
+            @unlink($tmp);
+            $this->addFlash('error', 'Не удалось скачать архив: '.$e->getMessage());
+
+            return $this->redirectToRoute('panel_resource_list', ['section' => 'backups']);
+        }
+        $name = 'backup-'.$backupID.'.tar.gz';
+        $result = $this->safeCall('GET', '/api/v1/backups');
+        if ($result['ok'] && \is_array($result['data'])) {
+            foreach ($result['data'] as $row) {
+                if (!\is_array($row) || (int) ($row['id'] ?? 0) !== $backupID) {
+                    continue;
+                }
+                $slug = preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) ($row['name'] ?? 'backup'));
+                $date = preg_replace('/[^0-9]/', '', (string) ($row['created_at'] ?? ''));
+                $name = ($slug ?: 'backup').'-'.($date ?: (string) $backupID).'.tar.gz';
+                break;
+            }
+        }
+        $response = new BinaryFileResponse($tmp);
+        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, $name);
+        $response->headers->set('Content-Type', 'application/octet-stream');
+        $response->deleteFileAfterSend(true);
+
+        return $response;
+    }
+
+    /** AJAX feed for the in-place job badge (no full page reload). */
+    #[Route('/r/jobs/live', name: 'panel_jobs_live', methods: ['GET'])]
+    public function jobsLive(Request $request): JsonResponse
+    {
+        $ids = array_values(array_filter(array_map('intval', explode(',', (string) $request->query->get('ids', '')))));
+        $result = $this->safeCall('GET', '/api/v1/jobs?limit=50');
+        $rows = $result['ok'] && \is_array($result['data']) ? $result['data'] : [];
+        $out = [];
+        foreach ($rows as $job) {
+            if (!\is_array($job)) {
+                continue;
+            }
+            $jobId = (int) ($job['id'] ?? 0);
+            if ([] !== $ids && !\in_array($jobId, $ids, true)) {
+                continue;
+            }
+            $payload = json_decode((string) ($job['payload'] ?? '{}'), true);
+            $out[] = [
+                'id' => $jobId,
+                'name' => \is_array($payload) ? (string) ($payload['name'] ?? '') : '',
+                'status' => (string) ($job['status'] ?? ''),
+                'progress' => (string) ($job['progress'] ?? ''),
+                'error' => (string) ($job['error'] ?? ''),
+            ];
+        }
+
+        return new JsonResponse(['ok' => $result['ok'], 'jobs' => $out], $result['ok'] ? 200 : 502);
+    }
+
+    /** @param array<string, mixed> $definition */
+    private function definition(string $section): ?array
+    {
+        $definition = $this->registry->get($section);
+        if (null !== $definition && ($definition['admin_only'] ?? false) && !$this->isGranted('ROLE_ADMIN')) {
+            // Hide rather than 403: clients must not learn system sections.
+            return null;
+        }
+
+        return $definition;
+    }
+
+    /** @param array<string, mixed> $definition */
+    private function denyIfAdminOnly(array $definition): void
+    {
+        if (($definition['admin_only'] ?? false) && !$this->isGranted('ROLE_ADMIN')) {
+            throw $this->createAccessDeniedException();
+        }
+    }
+
+    private function requireCsrf(Request $request, string $intent): void
+    {
+        if ('POST' !== $request->getMethod()) {
+            return;
+        }
+        if (!$this->isCsrfTokenValid($intent, (string) $request->request->get('_token'))) {
+            throw $this->createAccessDeniedException('Invalid CSRF token');
+        }
+    }
+
+    /** @return array<string, string> */
+    private function contextParams(Request $request): array
+    {
+        $out = [];
+        foreach (['site', 'user', 'db'] as $key) {
+            $value = (string) $request->query->get($key, $request->request->get($key, ''));
+            if ('' !== $value) {
+                $out[$key] = $value;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Child screens are meaningless without their parent. Return the section
+     * to redirect to, or null when the context is complete.
+     *
+     * @param array<string, mixed> $definition
+     * @param array<string, string> $context
+     */
+    private function missingParent(array $definition, array $context): ?string
+    {
+        $map = ['site' => 'sites', 'user' => 'users', 'database' => 'databases'];
+        $parent = (string) ($definition['parent'] ?? '');
+        if ('' === $parent || !isset($map[$parent])) {
+            return null;
+        }
+
+        // Child screens use short query keys: site, user, db. The definition
+        // calls the database parent "database", so map it to the "db" context
+        // key instead of treating a valid ?db=... page as parentless.
+        $contextKey = 'database' === $parent ? 'db' : $parent;
+
+        return isset($context[$contextKey]) ? null : $map[$parent];
+    }
+
+    /** @param array<string, mixed> $definition */
+    private function path(array $definition, Request $request): string
+    {
+        return $this->substitute((string) $definition['api'], $request);
+    }
+
+    /** @param array<string, mixed> $definition */
+    private function itemPath(array $definition, Request $request, string $id): string
+    {
+        $path = (string) ($definition['item_api'] ?? ((string) $definition['api'].'/{id}'));
+
+        return $this->substitute($path, $request, $id);
+    }
+
+    /**
+     * Every dynamic segment is validated before being percent-encoded; CRLF,
+     * spaces and injection characters never reach the Unix-socket request.
+     */
+    private function substitute(string $path, Request $request, ?string $id = null): string
+    {
+        $values = [
+            '{site}' => (string) $request->query->get('site', $request->request->get('site', '')),
+            '{user}' => (string) $request->query->get('user', $request->request->get('user', '')),
+            '{db}' => (string) $request->query->get('db', $request->request->get('db', '')),
+            '{id}' => $id ?? '',
+        ];
+        foreach ($values as $placeholder => $value) {
+            if (!str_contains($path, $placeholder)) {
+                continue;
+            }
+            if ('' === $value || 1 !== preg_match('/^[A-Za-z0-9_.@:~-]+$/', $value)) {
+                throw new BadRequestHttpException('Некорректный параметр запроса');
+            }
+            $path = str_replace($placeholder, rawurlencode($value), $path);
+        }
+        if (!CoreApi::isSafePath($path)) {
+            throw new BadRequestHttpException('Некорректный путь API');
+        }
+
+        return $path;
+    }
+
+    private function safeNumericId(string $id): int
+    {
+        if (!ctype_digit($id) || (int) $id < 1) {
+            throw new BadRequestHttpException('Некорректный идентификатор');
+        }
+
+        return (int) $id;
+    }
+
+    /**
+     * Ports that must not be given to a service: SSH, the panel's own port,
+     * the remote API (when enabled) and every other service.
+     *
+     * @return array<int, string> port => owner
+     */
+    private function reservedPorts(string $excludeName = '', int $excludePort = 0): array
+    {
+        $reserved = [22 => 'SSH'];
+        $uri = (string) (getenv('DEFAULT_URI') ?: '');
+        $panelPort = (int) (parse_url($uri, PHP_URL_PORT) ?: 0);
+        if ($panelPort > 0) {
+            $reserved[$panelPort] = 'веб-панель';
+        }
+        $config = $this->safeCall('GET', '/api/v1/system/config');
+        if ($config['ok'] && \is_array($config['data']) && !empty($config['data']['api_remote'])) {
+            $apiPort = (int) ($config['data']['api_port'] ?? 8443);
+            if ($apiPort > 0) {
+                $reserved[$apiPort] = 'удалённый API';
+            }
+        }
+        foreach ($this->listFromApi('/api/v1/services') as $service) {
+            $name = (string) ($service['name'] ?? '');
+            $port = (int) ($service['port'] ?? 0);
+            if ($port > 0 && $name !== $excludeName && $port !== $excludePort) {
+                $reserved[$port] = 'сервис '.$name;
+            }
+        }
+
+        return $reserved;
+    }
+
+    /**
+     * A related API list as rows. Failures degrade to an empty section rather
+     * than hiding the whole site page.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function listFromApi(string $path): array
+    {
+        $result = $this->safeCall('GET', $path);
+        if (!$result['ok'] || !\is_array($result['data'])) {
+            return [];
+        }
+
+        return array_values(array_filter($result['data'], static fn ($row): bool => \is_array($row)));
+    }
+
+    /** @param array<string, mixed> $row */
+    private function scalarRow(array $row): array
+    {
+        $out = [];
+        foreach ($row as $key => $value) {
+            if (\is_scalar($value) || null === $value) {
+                $out[$key] = $value;
+            } elseif (\is_array($value)) {
+                $out[$key] = implode(', ', array_map(static fn ($v) => \is_scalar($v) ? (string) $v : json_encode($v), $value));
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param array<mixed> $data */
+    private function isList(array $data): bool
+    {
+        return array_is_list($data);
+    }
+
+    private static function lower(string $value): string
+    {
+        return \function_exists('mb_strtolower') ? mb_strtolower($value) : strtolower($value);
+    }
+
+    /**
+     * Filtering, sorting and paging happen in PHP (the core exposes plain
+     * lists), but the browser only receives one page.
+     *
+     * @param array<mixed> $items
+     * @return array{items: array<mixed>, total: int, q: string, sort: string, dir: string, limit: int, offset: int, query: array<string, string>}
+     */
+    private function paginate(array $items, Request $request): array
+    {
+        $q = trim((string) $request->query->get('q', ''));
+        $sort = (string) $request->query->get('sort', '');
+        $dir = 'desc' === strtolower((string) $request->query->get('dir', 'asc')) ? 'desc' : 'asc';
+        $limit = (int) $request->query->get('limit', 50);
+        if (!\in_array($limit, [25, 50, 100], true)) {
+            $limit = 50;
+        }
+        $offset = max(0, (int) $request->query->get('offset', 0));
+
+        if ('' !== $q) {
+            $needle = self::lower($q);
+            $items = array_values(array_filter($items, static function ($row) use ($needle): bool {
+                if (!\is_array($row)) {
+                    return str_contains(self::lower((string) $row), $needle);
+                }
+                foreach ($row as $value) {
+                    if (\is_scalar($value) && str_contains(self::lower((string) $value), $needle)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }));
+        }
+        $total = \count($items);
+        if ('' !== $sort) {
+            usort($items, static function ($a, $b) use ($sort, $dir): int {
+                $left = \is_array($a) ? ($a[$sort] ?? null) : null;
+                $right = \is_array($b) ? ($b[$sort] ?? null) : null;
+                if (\is_numeric($left) && \is_numeric($right)) {
+                    $result = (float) $left <=> (float) $right;
+                } else {
+                    $result = strcasecmp((string) $left, (string) $right);
+                }
+
+                return 'desc' === $dir ? -$result : $result;
+            });
+        }
+        $query = [];
+        foreach (['site', 'user', 'db', 'q', 'sort', 'dir', 'limit'] as $key) {
+            $value = (string) $request->query->get($key, '');
+            if ('' !== $value) {
+                $query[$key] = $value;
+            }
+        }
+
+        return [
+            'items' => array_slice($items, $offset, $limit),
+            'total' => $total,
+            'q' => $q, 'sort' => $sort, 'dir' => $dir, 'limit' => $limit, 'offset' => $offset,
+            'query' => $query,
+        ];
+    }
+
+    /** @param array<string, mixed> $definition */
+    private function formValues(Request $request, array $definition): array
+    {
+        $out = [];
+        foreach ($definition['fields'] ?? [] as $field) {
+            $name = (string) $field['name'];
+            if (!$request->request->has($name)) {
+                continue;
+            }
+            $value = 'multi' === ($field['type'] ?? '')
+                ? $request->request->all($name) // InputBag::get() rejects arrays.
+                : $request->request->get($name);
+            $out[$name] = match ($field['type'] ?? 'text') {
+                'checkbox' => \in_array((string) $value, ['1', 'true', 'on'], true),
+                'number', 'user', 'site' => (int) $value,
+                'multi' => array_values(array_filter(array_map('intval', (array) $value))),
+                'list' => array_values(array_filter(array_map('trim', explode(',', (string) $value)))),
+                // Exactly one owner is allowed, but the core API takes a list.
+                'owner' => array_values(array_filter([(int) $value])),
+                'ids' => array_values(array_filter(array_map('intval', explode(',', (string) $value)))),
+                // Select options are strings in HTML, but the core API types
+                // some of them as integers (e.g. redirect code 301).
+                'select' => ctype_digit((string) $value) ? (int) $value : (string) $value,
+                default => (string) $value,
+            };
+        }
+
+        return $out;
+    }
+
+    /** @param array<string, mixed> $created */
+    private function sitePathsFlash(array $created): array
+    {
+        return [
+            'site' => (string) ($created['root'] ?? ''),
+            'public' => (string) ($created['public_root'] ?? ''),
+            'user' => (string) ($created['owner_home'] ?? ''),
+            'index' => (string) ($created['custom_index'] ?? 'index.php'),
+        ];
+    }
+
+    /**
+     * One-time connection details returned by the core in the creation
+     * response only. They are placed in a short-lived cookie, never in a
+     * session flash.
+     *
+     * @param array<string, mixed> $created
+     * @return array<string, mixed>|null
+     */
+    private function createdSecret(string $section, array $created, Request $request): ?array
+    {
+        if ('sftp' === $section) {
+            $account = \is_array($created['account'] ?? null) ? $created['account'] : $created;
+
+            return [
+                'title' => 'FTP-доступ создан',
+                'rows' => [
+                    'Логин' => (string) ($account['username'] ?? ''),
+                    'Пароль (показывается один раз)' => (string) ($created['password'] ?? ''),
+                    'Сервер' => $request->getHost(),
+                    'Порт' => (string) (int) ($account['port'] ?? 22),
+                    'Каталог при входе' => (string) ($account['home'] ?? ''),
+                ],
+            ];
+        }
+        if ('users' === $section && '' !== (string) ($created['sftp_password'] ?? '')) {
+            return [
+                'title' => 'Доступ по SFTP/SSH создан',
+                'rows' => [
+                    'Логин для SFTP/SSH' => (string) ($created['system_user'] ?? $created['username'] ?? ''),
+                    'Пароль (показывается один раз)' => (string) $created['sftp_password'],
+                    'Каталог при входе' => (string) ($created['system_home'] ?? ''),
+                    'Сервер' => $request->getHost(),
+                    'Порт' => '22',
+                ],
+            ];
+        }
+        if ('db-users' === $section && '' !== (string) ($created['password'] ?? '')) {
+            return [
+                'title' => 'Пользователь базы данных создан',
+                'rows' => [
+                    'Пользователь' => (string) ($created['username'] ?? ''),
+                    'Пароль (показывается один раз)' => (string) $created['password'],
+                ],
+            ];
+        }
+
+        return null;
+    }
+
+    private function issueCertificate(int $siteId): void
+    {
+        $this->call('POST', '/api/v1/ssl/issue', ['site_id' => $siteId]);
+        $this->addFlash('success', 'Сертификат Let’s Encrypt выпущен, HTTPS включён');
+    }
+
+    /**
+     * One-click backup from the site page. Reuses an existing policy that
+     * includes the site; otherwise creates a disabled on-demand policy so the
+     * archive is listed together with every other backup in the core.
+     */
+    private function quickBackup(int $siteId): void
+    {
+        $siteResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId);
+        $site = $siteResult['ok'] && \is_array($siteResult['data']) ? $siteResult['data'] : [];
+        $domain = (string) ($site['domain'] ?? ('site '.$siteId));
+        $ownerIds = $site['owner_ids'] ?? [];
+        $ownerId = \is_array($ownerIds) ? (int) ($ownerIds[0] ?? 0) : (int) $ownerIds;
+
+        $policyId = 0;
+        foreach ($this->listFromApi('/api/v1/backups/policies') as $policy) {
+            if (!\is_array($policy) || empty($policy['id'])) {
+                continue;
+            }
+            $siteIds = $policy['site_ids'] ?? [];
+            $siteIds = \is_array($siteIds) ? $siteIds : array_filter(array_map('trim', explode(',', (string) $siteIds)));
+            if (\in_array($siteId, array_map('intval', $siteIds), true)) {
+                // Reuse an on-demand policy too: running is an explicit user
+                // action, and creating a new policy on every click clutters
+                // the archives page.
+                $policyId = (int) $policy['id'];
+                break;
+            }
+        }
+
+        if (0 === $policyId) {
+            $bound = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/databases');
+            $dbIds = $bound['ok'] && \is_array($bound['data']) ? array_map('intval', $bound['data']) : [];
+            $created = $this->call('POST', '/api/v1/backups/policies', [
+                'owner_id' => $ownerId,
+                // Helper validates archive names with an ASCII-only pattern:
+                // keep the human domain in the UI label, not in the file name.
+                'name' => 'quick-'.$siteId.'-'.preg_replace('/[^a-z0-9]+/i', '-', strtolower($domain)),
+                'site_ids' => [$siteId],
+                'db_ids' => $dbIds,
+                'schedule' => '0 4 * * *',
+                'retention' => 7,
+                'compression_level' => 3,
+                'enabled' => false,
+            ]);
+            $policyId = (int) ($created['id'] ?? 0);
+        }
+
+        if (0 === $policyId) {
+            throw new \RuntimeException('Не удалось создать политику бэкапа');
+        }
+        $this->call('POST', '/api/v1/backups/run', ['policy_id' => $policyId]);
+        $this->addFlash('success', 'Резервная копия сайта поставлена в очередь — следите за ней в разделе «Бэкапы»');
+    }
+
+    /** Flips the maintenance stub from the site page; other features stay as they were. */
+    private function toggleMaintenance(int $siteId): void
+    {
+        $current = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/features');
+        $enabled = false;
+        if ($current['ok'] && \is_array($current['data'])) {
+            foreach ($current['data'] as $row) {
+                if (!\is_array($row) || ($row['feature'] ?? '') !== 'maintenance') {
+                    continue;
+                }
+                $enabled = !empty($row['enabled'])
+                    || (($row['settings']['enabled'] ?? '') === '1');
+                break;
+            }
+        }
+        $next = !$enabled;
+        $this->call('PUT', '/api/v1/sites/'.$siteId.'/features', [
+            'features' => ['maintenance' => ['enabled' => $next ? '1' : '0']],
+        ]);
+        $this->addFlash('success', $next
+            ? 'Режим обслуживания включён — сайт отвечает 503'
+            : 'Режим обслуживания выключен');
+    }
+
+    private function saveFeatures(int $siteId, Request $request): void
+    {
+        $posted = $request->request->all('features');
+        $postedSettings = $request->request->all('settings');
+        // PUT replaces the whole feature map: keep settings we do not render
+        // (above all the Basic Auth password) so saving one popup cannot reset
+        // the others or break the core's "password >= 6 chars" validation.
+        $stored = [];
+        $current = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/features');
+        if ($current['ok'] && \is_array($current['data'])) {
+            foreach ($current['data'] as $row) {
+                if (\is_array($row) && isset($row['feature'])) {
+                    $stored[(string) $row['feature']] = \is_array($row['settings'] ?? null) ? $row['settings'] : [];
+                }
+            }
+        }
+
+        $features = [];
+        foreach (array_keys(self::FEATURES) as $name) {
+            // A partial form (e.g. the separate maintenance switch) only
+            // submits its own feature; keep every other one as it was.
+            if (!\array_key_exists($name, $posted)) {
+                continue;
+            }
+            $enabled = isset($posted[$name]) && '1' === (string) $posted[$name];
+            $settings = $stored[$name] ?? [];
+            unset($settings['enabled']);
+            foreach (self::FEATURE_SETTINGS[$name] ?? [] as $field => $spec) {
+                $sent = \is_array($postedSettings[$name] ?? null) ? ($postedSettings[$name][$field] ?? null) : null;
+                // An empty password field means "leave the stored password".
+                if ('password' === ($spec['type'] ?? '') && (null === $sent || '' === (string) $sent)) {
+                    continue;
+                }
+                $settings[$field] = null === $sent ? (string) ($spec['default'] ?? '') : (string) $sent;
+            }
+            $features[$name] = ['enabled' => $enabled ? '1' : '0'] + $settings;
+        }
+        $this->call('PUT', '/api/v1/sites/'.$siteId.'/features', ['features' => $features]);
+        $this->addFlash('success', 'Возможности сайта сохранены');
+    }
+
+    /** Installs or removes one CLI tool through the asynchronous job queue. */
+    private function toolAction(string $key, string $action): void
+    {
+        if (!\in_array($action, ['install', 'remove'], true)) {
+            $this->addFlash('error', 'Неизвестное действие');
+            return;
+        }
+        $base = '/api/v1/tools/'.rawurlencode($key);
+        if ('install' === $action) {
+            $job = $this->call('POST', $base.'/install');
+            $this->addFlash('success', \sprintf(
+                'Установка %s поставлена в очередь (задание #%d).',
+                $key, (int) ($job['id'] ?? 0),
+            ));
+            return;
+        }
+        $job = $this->call('DELETE', $base);
+        $this->addFlash('success', \sprintf(
+            'Удаление %s поставлено в очередь (задание #%d).',
+            $key, (int) ($job['id'] ?? 0),
+        ));
+    }
+
+    /** Service controls live on the Services page, not in Diagnostics. */
+    private function serviceAction(string $name, string $action): void
+    {
+        $base = '/api/v1/services/'.rawurlencode($name);
+        if ('install' === $action) {
+            $job = $this->call('POST', $base.'/install');
+            $this->addFlash('success', \sprintf(
+                'Установка сервиса %s поставлена в очередь (задание #%d). Статус обновится автоматически.',
+                $name, (int) ($job['id'] ?? 0),
+            ));
+
+            return;
+        }
+        if (!\in_array($action, ['start', 'stop', 'restart', 'reload'], true)) {
+            $this->addFlash('error', 'Неизвестное действие');
+
+            return;
+        }
+        $this->call('POST', $base.'/action', ['action' => $action]);
+        $verbs = ['start' => 'запущен', 'stop' => 'остановлен', 'restart' => 'перезапущен', 'reload' => 'перезагружен'];
+        $this->addFlash('success', \sprintf('Сервис %s: %s', $name, $verbs[$action] ?? $action));
+    }
+
+    /**
+     * Newest install/remove job per service. The core runs these as jobs, so
+     * the list can show the current stage instead of a frozen status badge.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function serviceJobs(): array
+    {
+        $result = $this->safeCall('GET', '/api/v1/jobs?limit=30');
+        $rows = $result['ok'] && \is_array($result['data']) ? $result['data'] : [];
+        $out = [];
+        foreach ($rows as $job) {
+            if (!\is_array($job) || !\in_array((string) ($job['type'] ?? ''), ['service.install', 'service.remove'], true)) {
+                continue;
+            }
+            $payload = json_decode((string) ($job['payload'] ?? '{}'), true);
+            $name = \is_array($payload) ? (string) ($payload['name'] ?? '') : '';
+            if ('' === $name || isset($out[$name])) {
+                continue; // jobs are newest first
+            }
+            $out[$name] = [
+                'id' => (int) ($job['id'] ?? 0),
+                'type' => (string) $job['type'],
+                'status' => (string) ($job['status'] ?? 'queued'),
+                'progress' => (string) ($job['progress'] ?? ''),
+                'error' => (string) ($job['error'] ?? ''),
+            ];
+        }
+
+        return $out;
+    }
+
+    /** @param array<string, array<string, mixed>> $jobs */
+    private function hasActiveServiceJob(array $jobs): bool
+    {
+        foreach ($jobs as $job) {
+            if (\in_array((string) ($job['status'] ?? ''), ['queued', 'running'], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Newest PHP job per version (install or module change). Versions are the
+     * table keys, so the list can show "устанавливается" without reading Jobs.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function phpJobs(): array
+    {
+        $result = $this->safeCall('GET', '/api/v1/jobs?limit=50');
+        $rows = $result['ok'] && \is_array($result['data']) ? $result['data'] : [];
+        $out = [];
+        foreach ($rows as $job) {
+            if (!\is_array($job) || !str_starts_with((string) ($job['type'] ?? ''), 'php.')) {
+                continue;
+            }
+            $payload = json_decode((string) ($job['payload'] ?? '{}'), true);
+            $version = \is_array($payload) ? (string) ($payload['version'] ?? '') : '';
+            if ('' === $version || isset($out[$version])) {
+                continue; // jobs are newest first
+            }
+            $out[$version] = [
+                'id' => (int) ($job['id'] ?? 0),
+                'type' => (string) $job['type'],
+                'status' => (string) ($job['status'] ?? 'queued'),
+                'progress' => (string) ($job['progress'] ?? ''),
+                'error' => (string) ($job['error'] ?? ''),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Newest CLI tool job per tool key.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function toolJobs(): array
+    {
+        $result = $this->safeCall('GET', '/api/v1/jobs?limit=50');
+        $rows = $result['ok'] && \is_array($result['data']) ? $result['data'] : [];
+        $out = [];
+        foreach ($rows as $job) {
+            if (!\is_array($job) || !\in_array((string) ($job['type'] ?? ''), ['tool.install', 'tool.remove'], true)) {
+                continue;
+            }
+            $payload = json_decode((string) ($job['payload'] ?? '{}'), true);
+            $key = \is_array($payload) ? (string) ($payload['key'] ?? '') : '';
+            if ('' === $key || isset($out[$key])) {
+                continue;
+            }
+            $out[$key] = [
+                'id' => (int) ($job['id'] ?? 0),
+                'type' => (string) $job['type'],
+                'status' => (string) ($job['status'] ?? 'queued'),
+                'progress' => (string) ($job['progress'] ?? ''),
+                'error' => (string) ($job['error'] ?? ''),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Reconcile database → site bindings. The core has no "databases of this
+     * database" endpoint, so all sites are checked and only differing ones
+     * are rewritten with PUT /sites/{id}/databases.
+     *
+     * @param array<int, int> $desired
+     */
+    private function syncDatabaseSites(int $dbId, array $desired): void
+    {
+        $desired = array_values(array_unique($desired));
+        $result = $this->safeCall('GET', '/api/v1/sites');
+        if (!$result['ok'] || !\is_array($result['data'])) {
+            throw new CoreApiException('Не удалось прочитать список сайтов для привязки БД', 502, 'sites_unavailable');
+        }
+        foreach ($result['data'] as $site) {
+            if (!\is_array($site) || !isset($site['id'])) {
+                continue;
+            }
+            $siteId = (int) $site['id'];
+            $bound = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/databases');
+            $ids = $bound['ok'] && \is_array($bound['data']) ? array_map('intval', $bound['data']) : [];
+            $has = \in_array($dbId, $ids, true);
+            $want = \in_array($siteId, $desired, true);
+            if ($has === $want) {
+                continue;
+            }
+            $ids = $want ? [...$ids, $dbId] : array_values(array_filter($ids, static fn (int $v) => $v !== $dbId));
+            $this->call('PUT', '/api/v1/sites/'.$siteId.'/databases', $ids);
+        }
+    }
+
+    /** Drops fields a client must not see (e.g. choosing another owner). */
+    private function visibleFields(array $definition): array
+    {
+        if ($this->isGranted('ROLE_ADMIN')) {
+            return $definition;
+        }
+        $definition['fields'] = \array_values(\array_filter(
+            $definition['fields'] ?? [],
+            static fn (array $field): bool => !($field['admin_only'] ?? false),
+        ));
+
+        return $definition;
+    }
+
+    /** Fills derived fields that the operator should not type by hand. */
+    private function postProcess(string $section, array $values): array
+    {
+        if ('sites' === $section && !empty($values['domain'])) {
+            // The directory name is always derived from the domain; never trust
+            // a stale value left in the hidden field by an earlier attempt.
+            $values['name'] = $this->slug((string) $values['domain']);
+        }
+
+        return $values;
+    }
+
+    /** Converts stored comma strings back into arrays for multi selects. */
+    private function normalizeValues(array $definition, array $values): array
+    {
+        foreach ($definition['fields'] ?? [] as $field) {
+            $name = (string) $field['name'];
+            if (!isset($values[$name])) {
+                continue;
+            }
+            if ('owner' === ($field['type'] ?? '')) {
+                $ids = array_filter(array_map('trim', explode(',', (string) $values[$name])));
+                $values[$name] = [(int) array_shift($ids)];
+            } elseif ('multi' === ($field['type'] ?? '')) {
+                $values[$name] = array_values(array_filter(array_map('intval', explode(',', (string) $values[$name]))));
+            }
+        }
+
+        return $values;
+    }
+
+    /** Domain -> safe site directory name (2..32 chars, no double hyphens). */
+    private function slug(string $domain): string
+    {
+        $slug = strtolower((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($domain)));
+        while (str_contains($slug, '--')) {
+            $slug = str_replace('--', '-', $slug);
+        }
+        $slug = rtrim(substr(trim($slug, '-'), 0, 32), '-');
+        if (\strlen($slug) < 2) {
+            $slug = '' === $slug ? 'site' : 'site-'.$slug;
+        }
+
+        return rtrim($slug, '-');
+    }
+}

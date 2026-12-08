@@ -1,0 +1,107 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}{{ itemId is null ? 'Создание' : 'Редактирование «' ~ (itemLabel|default(itemId)) ~ '»' }} — {{ definition.title }}{% endblock %}
+{% block breadcrumb %}
+  <span class="u-muted">Управление</span> <span class="adm__crumb-sep">/</span>
+  <a href="{{ path('panel_resource_list', {section: section, site: site|default(null), db: db|default(null)}) }}">{{ definition.title }}</a>
+  <span class="adm__crumb-sep">/</span> {{ itemId is null ? 'создание' : (itemLabel|default(itemId)) }}
+{% endblock %}
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">{{ itemId is null ? 'Новая запись' : 'Редактирование «' ~ (itemLabel|default(itemId)) ~ '»' }}</h1>
+      <p class="adm__page-sub">{{ definition.title }}</p>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert"><strong>Не удалось сохранить</strong><br>{{ error }}</div>{% endif %}
+  <div class="card card--narrow">
+    <form method="post" class="form" data-resource-form data-submit-state{% if itemId is not null and section in ['users', 'sites'] %} data-confirm-disable="Отключить «{{ itemLabel|default(itemId) }}»? Доступ будет закрыт сразу после сохранения."{% endif %}>
+      <input type="hidden" name="_token" value="{{ csrf_token('resource') }}">
+      {% if site|default(null) is not null %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
+      {% if user|default(null) is not null %}<input type="hidden" name="user" value="{{ user }}">{% endif %}
+      {% if db|default(null) is not null %}<input type="hidden" name="db" value="{{ db }}">{% endif %}
+      {% for field in definition.fields %}
+        {% set name = field.name %}
+        {% set type = field.type|default('text') %}
+        {% set value = values[name]|default('') %}
+        {% set locked = itemId is not null and field.immutable|default(false) %}
+        {% if not (itemId is not null and field.create_only|default(false)) %}
+        <div class="field"{% if name == 'eol_confirmed' %} data-eol-confirm hidden{% endif %}>
+          {% if type != 'slug' %}
+            <label class="label" for="f-{{ name }}">{{ field.label }}</label>
+          {% endif %}
+
+          {% if locked %}
+            {# Identity fields are fixed at creation: no name attribute, so a
+               stale or forged value can never be submitted on edit. #}
+            <input class="input input--locked" id="f-{{ name }}" type="text" value="{{ value }}" readonly tabindex="-1" aria-readonly="true">
+
+          {% elseif type == 'textarea' %}
+            <textarea class="textarea" id="f-{{ name }}" name="{{ name }}" {% if field.placeholder|default(null) %}placeholder="{{ field.placeholder }}"{% endif %}>{{ value }}</textarea>
+
+          {% elseif type == 'select' or type == 'user' or type == 'site' or type == 'owner' %}
+            <select class="select" id="f-{{ name }}" name="{{ name }}" {% if type == 'owner' and field.required|default(false) %}required{% endif %}>
+              {% if type == 'owner' and not field.required|default(false) %}
+                <option value="0">— не назначать —</option>
+              {% elseif type == 'user' or type == 'site' or field.options|default({}) is empty %}
+                <option value="">— выберите —</option>
+              {% endif %}
+              {% for option_value, option_label in field.options|default({}) %}
+                {% set eol = field.option_eol[option_value]|default(false) %}
+                <option value="{{ option_value }}"{% if eol %} data-eol="1"{% endif %} {{ (value ~ '') == (option_value ~ '') ? 'selected' }}>{{ option_label }}{% if eol %} — EOL{% endif %}</option>
+              {% endfor %}
+            </select>
+            {% if field.options|default({}) is empty and type != 'select' %}<div class="hint u-danger">Сначала создайте записи в соответствующем разделе</div>{% endif %}
+
+          {% elseif type == 'multi' %}
+            {% set checked = value is iterable ? value : (value ? value|split(',') : []) %}
+            {% set flat = [] %}
+            {% for item_value in checked %}{% set flat = flat|merge([item_value ~ '']) %}{% endfor %}
+            <div class="check-grid">
+              {% for option_value, option_label in field.options|default({}) %}
+                <label class="check"><input type="checkbox" name="{{ name }}[]" value="{{ option_value }}" {{ (option_value ~ '') in flat ? 'checked' }}> <span>{{ option_label }}</span></label>
+              {% else %}
+                <div class="hint u-danger">Сначала создайте записи в соответствующем разделе</div>
+              {% endfor %}
+            </div>
+
+          {% elseif type == 'checkbox' %}
+            <input type="hidden" name="{{ name }}" value="0">
+            <label class="switch"><input type="checkbox" id="f-{{ name }}" name="{{ name }}" value="1" data-initial="{{ value ? '1' : '0' }}" {{ value ? 'checked' }}><span></span></label>
+
+          {% elseif type == 'slug' %}
+            <input type="hidden" id="f-{{ name }}" name="{{ name }}" value="{{ value }}" data-slug-target data-slug-mode="{{ itemId is null ? 'create' : 'edit' }}">
+            <div class="slug-preview">Каталог: <code data-slug-preview>{{ value ?: '—' }}</code></div>
+
+          {% elseif type == 'generated' %}
+            <div class="input-group">
+              <input class="input" id="f-{{ name }}" type="text" name="{{ name }}" value="{{ value }}" autocomplete="new-password">
+              <button class="btn btn--sm" type="button" data-generate-for="f-{{ name }}">Сгенерировать</button>
+            </div>
+
+          {% else %}
+            <input class="input" id="f-{{ name }}" type="{{ type == 'password' ? 'password' : (type == 'number' ? 'number' : 'text') }}"
+                   name="{{ name }}" value="{{ value is iterable ? value|join(',') : value }}"
+                   {% if field.placeholder|default(null) %}placeholder="{{ field.placeholder }}"{% endif %}
+                   {% if field.required|default(false) and itemId is null %}required{% endif %}
+                   {% if section == 'db-users' and name == 'username' and itemId is not null %}readonly{% endif %}
+                   {% if section == 'users' and name == 'username' and itemId is not null %}readonly{% endif %}
+                   {% if type == 'domain' %}data-slug-source{% endif %}>
+          {% endif %}
+
+          {% if locked and field.immutable_hint|default(null) %}<div class="hint">{{ field.immutable_hint }}</div>
+          {% elseif field.hint|default(null) %}<div class="hint">{{ field.hint }}</div>{% endif %}
+          {% if field.type|default('') == 'ids' %}<div class="hint">Список числовых ID через запятую</div>{% endif %}
+        </div>
+        {% endif %}
+      {% endfor %}
+      <div class="form__actions">
+        <button class="btn btn--primary" type="submit" data-submit-button>Сохранить</button>
+        <a class="btn btn--ghost" href="{{ path('panel_resource_list', {section: section, site: site|default(null), db: db|default(null)}) }}">Отмена</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

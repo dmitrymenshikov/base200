@@ -1,0 +1,66 @@
+{% extends 'admin/base.html.twig' %}
+{% import 'admin/_partials/icons.html.twig' as icons %}
+
+{% block title %}Инструменты командной строки — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Система</span> <span class="adm__crumb-sep">/</span> Инструменты{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Инструменты командной строки</h1>
+      <p class="adm__page-sub">Git, Composer и другие утилиты. Ставятся в системный PATH и сразу доступны по SSH всем пользователям хостинга.</p>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert"><strong>Не удалось загрузить список инструментов</strong><br>{{ error }}</div>{% endif %}
+
+  <div class="note note--info">
+    Установка и удаление выполняются в фоне через apt (может занять несколько минут). После завершения инструмент доступен
+    по SSH: <code>git --version</code>, <code>composer --version</code> и т.д. Пакеты ставятся глобально, не в домашний каталог клиента.
+  </div>
+
+  {% if items is not empty %}
+    <div class="tool-grid">
+      {% for tool in items %}
+        {% set key = tool.key|default('') %}
+        {% set job = toolJobs[key]|default(null) %}
+        {% set jobActive = job and job.status in ['queued', 'running'] %}
+        <article class="tool-tile {{ tool.installed|default(false) ? 'tool-tile--on' : '' }}">
+          <div class="tool-tile__head">
+            <div>
+              <div class="tool-tile__name">{{ tool.name|default(key) }}</div>
+              <div class="tool-tile__packages"><code>{{ tool.packages|default([])|join(' ') }}</code></div>
+            </div>
+            {% if tool.installed|default(false) %}<span class="bd bd--ok">установлен</span>{% else %}<span class="bd bd--muted">не установлен</span>{% endif %}
+          </div>
+          <p class="tool-tile__desc">{{ tool.description|default('') }}</p>
+          {% if jobActive %}
+            <div class="note note--info" data-job-poll data-job-url="{{ path('panel_jobs_live', {ids: job.id}) }}">
+              Задание #{{ job.id }}: <span data-job-status>{{ job.status == 'queued' ? 'в очереди' : (job.progress|default('выполняется')) }}</span>
+            </div>
+          {% elseif job and job.status == 'failed' %}
+            <div class="note note--danger">Задание #{{ job.id }}: {{ job.error|default('ошибка') }}</div>
+          {% endif %}
+          <div class="tool-tile__actions">
+            {% if tool.installed|default(false) %}
+              <form method="post" action="{{ path('panel_resource_action', {section: 'tools', id: key, action: 'remove'}) }}" class="inline-form" data-submit-state>
+                <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                <button class="btn btn--sm btn--danger" type="submit" data-submit-button data-confirm="Удалить {{ tool.name|default(key) }}? Инструмент перестанет быть доступен по SSH.">{{ icons.action('delete') }}Удалить</button>
+              </form>
+            {% else %}
+              <form method="post" action="{{ path('panel_resource_action', {section: 'tools', id: key, action: 'install'}) }}" class="inline-form" data-submit-state>
+                <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                <button class="btn btn--sm btn--primary" type="submit" data-submit-button data-confirm="Установить {{ tool.name|default(key) }}?">{{ icons.action('install') }}Установить</button>
+              </form>
+            {% endif %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+    <div class="hint">Удаление пакета не трогает данные пользователей. Если инструмент использует сайт, он перестанет работать до повторной установки.</div>
+  {% else %}
+    <div class="card"><div class="card__body"><div class="empty">Реестр инструментов пуст.</div></div></div>
+  {% endif %}
+{% endblock %}

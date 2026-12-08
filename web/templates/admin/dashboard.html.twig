@@ -1,0 +1,194 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}Обзор — Base200{% endblock %}
+{% block body_attrs %} data-screen="dashboard"{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Обзор</span> <span class="adm__crumb-sep">/</span> Обзор{% endblock %}
+{% block head %}<link rel="stylesheet" href="/admin/dashboard.css?v={{ panel_version() }}">{% endblock %}
+{% block scripts %}<script src="/admin/dashboard.js?v={{ panel_version() }}"></script>{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Обзор</h1>
+      <p class="adm__page-sub">Состояние сервера и хостинга в реальном времени</p>
+      <div class="dash__updated">Обновлено <time data-dash-updated datetime="{{ now|date('c') }}">в {{ now|date('H:i') }}</time> · local API</div>
+    </div>
+    <div class="adm__page-actions dash__actions">
+      <form method="post" action="{{ path('panel_system_reboot') }}" data-confirm="Перезагрузить сервер? Сайты и панель будут недоступны, пока система загружается. Все необходимые модули включены в автозапуск и поднимутся сами.">
+        <input type="hidden" name="_token" value="{{ csrf_token('system-reboot') }}">
+        <button class="btn btn--ghost btn--danger dash__reboot" type="submit">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>Перезагрузить сервер
+        </button>
+      </form>
+      {% if is_granted('ROLE_ADMIN') %}
+        <a class="btn btn--primary" href="{{ path('panel_resource_new', {section: 'sites'}) }}">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Создать сайт
+        </a>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if errors is not empty %}
+    <div class="note note--warn">
+      Некоторые данные недоступны: {% for key, message in errors %}{{ {status: 'состояние', metrics: 'метрики', sites: 'сайты', databases: 'базы данных', ssl: 'сертификаты', backups: 'бэкапы', jobs: 'задания', audit: 'журнал', services: 'сервисы', events: 'события', php: 'версии PHP'}[key]|default(key) }} — {{ message }}{% if not loop.last %}; {% endif %}{% endfor %}.
+      Проверьте <a href="{{ path('panel_diagnostics') }}">диагностику</a>.
+    </div>
+  {% endif %}
+
+  {% if attention is not empty %}
+    <section class="dash-attention" aria-labelledby="dash-attention-title" data-dash-attention>
+      <div class="dash-attention__head">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
+        <h2 id="dash-attention-title">Требует внимания</h2>
+        <span class="bd bd--wn">{{ attention|length }}</span>
+        <span class="dash-attention__hint">Разберитесь с этим в первую очередь</span>
+        <button class="dash-attention__close" type="button" data-dash-dismiss data-csrf="{{ csrf_token('attention-dismiss') }}" aria-label="Отметить эти сообщения как просмотренные" title="Больше не показывать эти сообщения">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <ul class="dash-issues">
+        {% for item in attention %}
+          <li class="dash-issue">
+            <div>
+              <div class="dash-issue__title"><span class="dash-issue__mark {{ item.tone == 'danger' ? 'dash-issue__mark--danger' : '' }}"></span>{{ item.title }}</div>
+              <div class="dash-issue__meta">{{ item.meta }}</div>
+            </div>
+            <a class="dash-issue__link" href="{{ item.link }}">{{ item.label }} <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  {% if attentionSeen is not empty %}
+    <div class="dash-attention-short" role="status">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
+      <span class="dash-attention-short__label">Требует внимания</span>
+      <span class="bd bd--wn">{{ attentionSeen|length }}</span>
+      <span class="dash-attention-short__items">
+        {% for item in attentionSeen %}<a href="{{ item.link }}">{{ item.title }}</a>{% if not loop.last %}<span aria-hidden="true"> · </span>{% endif %}{% endfor %}
+      </span>
+    </div>
+  {% endif %}
+
+  <div class="dash-grid dash-grid--main">
+    <section class="card dash-card dash-chart" aria-labelledby="dash-chart-title">
+      <div class="card__head dash-chart__head">
+        <div><h2 class="card__title" id="dash-chart-title">Нагрузка</h2><div class="dash-chart__sub">Ресурсы сервера · период {{ periods[period] }}</div></div>
+        <div class="dash-tabs" role="tablist" aria-label="Период графика">
+          {% for minutes, label in periods %}
+            <a class="dash-tab {{ period == minutes ? 'is-active' }}" href="{{ path('panel_home', {period: minutes}) }}" aria-selected="{{ period == minutes ? 'true' : 'false' }}">{{ label }}</a>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="dash-metrics">
+        <div class="dash-metric"><div class="dash-metric__label">CPU</div><div class="dash-metric__value">{{ latest.cpu.used_percent|default(0)|number_format(1, ',', '') }}<span>%</span></div><div class="dash-meter"><span style="width: {{ latest.cpu.used_percent|default(0) }}%"></span></div><div class="dash-metric__meta">{{ latest.cpu.cores|default(0) }} ядер · load {{ latest.load1|default(0)|number_format(2, ',', '') }}</div></div>
+        <div class="dash-metric"><div class="dash-metric__label">Память</div><div class="dash-metric__value">{{ latest.memory.used_percent|default(0)|number_format(1, ',', '') }}<span>%</span></div><div class="dash-meter"><span style="width: {{ latest.memory.used_percent|default(0) }}%"></span></div><div class="dash-metric__meta">{{ (latest.memory.used|default(0)/1024/1024/1024)|number_format(1, ',', '') }} / {{ (latest.memory.total|default(0)/1024/1024/1024)|number_format(1, ',', '') }} ГБ</div></div>
+        <div class="dash-metric"><div class="dash-metric__label">Диск {{ rootDisk.mount|default('') }}</div><div class="dash-metric__value">{{ rootDisk.used_percent|default(0)|number_format(1, ',', '') }}<span>%</span></div><div class="dash-meter dash-meter--warn"><span style="width: {{ rootDisk.used_percent|default(0) }}%"></span></div><div class="dash-metric__meta">{{ ((rootDisk.total|default(0) - rootDisk.used|default(0))/1024/1024/1024)|number_format(1, ',', '') }} ГБ свободно</div></div>
+        <div class="dash-metric"><div class="dash-metric__label">Сервисы</div><div class="dash-metric__value">{{ activeServices }}<span>/{{ services|length }} активны</span></div><div class="dash-dots">{% for service in services %}<i style="background: {{ service.status|default('') == 'active' or service.active|default(false) ? 'var(--ok)' : 'var(--ink-4)' }}"></i>{% endfor %}</div><div class="dash-metric__meta">ядро, helper, nginx, PHP-FPM</div></div>
+      </div>
+
+      <div class="card__body dash-chart__body">
+        <div class="chart-legend dash-legend">
+          <span title="Диапазон за выбранный период"><i class="chart-key"></i>CPU <b data-live="cpu">{{ chart.range_cpu }}</b></span>
+          <span title="Диапазон за выбранный период"><i class="chart-key chart-key--mem"></i>Память <b data-live="mem">{{ chart.range_memory }}</b></span>
+          <span title="Диапазон за выбранный период"><i class="chart-key chart-key--disk"></i>Диск <b data-live="disk">{{ chart.range_disk }}</b></span>
+          <span class="chart-count">{{ chart.count }} точек</span>
+        </div>
+        {% if chart.count > 0 %}
+          <div class="dash-chart__plot">
+            <div class="dash-chart__y"><span>100%</span><span>50%</span><span>0</span></div>
+            <svg class="chart dash-svg" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="График нагрузки CPU, памяти и диска">
+              <defs>
+                <linearGradient id="dash-cpu-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".20"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient>
+                <linearGradient id="dash-mem-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--info)" stop-opacity=".10"/><stop offset="1" stop-color="var(--info)" stop-opacity="0"/></linearGradient>
+                <linearGradient id="dash-disk-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--warn)" stop-opacity=".08"/><stop offset="1" stop-color="var(--warn)" stop-opacity="0"/></linearGradient>
+              </defs>
+              <g class="dash-gridlines" aria-hidden="true"><line x1="0" y1="10" x2="600" y2="10" class="chart-grid"/><line x1="0" y1="80" x2="600" y2="80" class="chart-grid"/><line x1="0" y1="150" x2="600" y2="150" class="chart-grid"/></g>
+              <g class="chart-series" data-times="{{ chart.times|join('|') }}">
+                <polyline class="chart-line chart-line--disk" points="{{ chart.disk }}" data-values="{{ chart.disk_values|join(',') }}" vector-effect="non-scaling-stroke"/>
+                <polyline class="chart-line chart-line--mem" points="{{ chart.memory }}" data-values="{{ chart.memory_values|join(',') }}" vector-effect="non-scaling-stroke"/>
+                <polyline class="chart-line chart-line--cpu" points="{{ chart.cpu }}" data-values="{{ chart.cpu_values|join(',') }}" vector-effect="non-scaling-stroke"/>
+              </g>
+              <line class="dash-crosshair" x1="0" y1="0" x2="0" y2="160" hidden/>
+              <circle class="dash-cursor dash-cursor--cpu" r="4" cx="0" cy="0" hidden/>
+              <circle class="dash-cursor dash-cursor--mem" r="4" cx="0" cy="0" hidden/>
+              <circle class="dash-cursor dash-cursor--disk" r="4" cx="0" cy="0" hidden/>
+              <rect class="dash-hit" x="0" y="0" width="600" height="160" fill="transparent" tabindex="0" aria-label="Наведите или нажмите стрелки, чтобы узнать значения нагрузки"/>
+            </svg>
+            <div class="dash-tooltip" data-dash-tooltip hidden></div>
+          </div>
+          <div class="chart-axis dash-chart__axis"><span>{{ chart.labels.start }}</span><span>{{ chart.labels.middle }}</span><span>{{ chart.labels.end }}</span></div>
+        {% else %}
+          <div class="empty">Метрики ещё не собраны — попробуйте другой период</div>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card dash-card dash-health" aria-labelledby="dash-health-title">
+      <div class="card__head"><h2 class="card__title" id="dash-health-title">Состояние системы</h2><a class="card__actions" href="{{ path('panel_diagnostics') }}">Подробнее <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+      <div class="card__body">
+        <h3 class="dash-subhead">Сервисы <span class="dash-subhead__note">{{ activeServices }} из {{ services|length }} активны</span></h3>
+        <ul class="dash-list">
+          {% for service in services %}
+            {% set on = service.status|default('') == 'active' or service.active|default(false) %}
+            <li class="dash-service"><span class="dash-service__dot" style="background: {{ on ? 'var(--ok)' : 'var(--ink-4)' }}"></span><span>{{ service.name|default(service.unit|default('service')) }}</span><span class="dash-service__state" style="color: {{ on ? 'var(--ok)' : 'var(--ink-4)' }}">{{ on ? 'active' : 'inactive' }}</span></li>
+          {% else %}<li class="dash-service">Сервисы не зарегистрированы</li>{% endfor %}
+        </ul>
+        <h3 class="dash-subhead">Диски <span class="dash-subhead__note">{{ (latest.disks|default([]))|length }} точки монтирования</span></h3>
+        <ul class="dash-list">
+          {% for disk in latest.disks|default([]) %}
+            <li class="dash-disk-item">
+              <div class="dash-disk"><span class="dash-disk__mount">{{ disk.mount|default('') }}</span><span class="dash-meter {{ disk.used_percent|default(0) >= 75 ? 'dash-meter--warn' : '' }}"><span style="width: {{ disk.used_percent|default(0) }}%"></span></span><span class="dash-disk__value">{{ disk.used_percent|default(0)|number_format(0) }}%</span></div>
+              <div class="dash-disk__free">{{ (disk.used|default(0)/1024/1024/1024)|number_format(1, ',', '') }} / {{ (disk.total|default(0)/1024/1024/1024)|number_format(1, ',', '') }} ГБ · {{ ((disk.total|default(0) - disk.used|default(0))/1024/1024/1024)|number_format(1, ',', '') }} ГБ свободно</div>
+            </li>
+          {% else %}<li class="dash-disk-item">Нет данных</li>{% endfor %}
+        </ul>
+      </div>
+      <div class="dash-card__foot">Проверка в {{ now|date('H:i') }} · <a href="{{ path('panel_diagnostics') }}">Диагностика <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+    </section>
+  </div>
+
+  <div class="dash-grid dash-grid--lower">
+    <section class="card dash-card dash-sites" aria-labelledby="dash-sites-title">
+      <div class="card__head"><h2 class="card__title" id="dash-sites-title">Сайты</h2><a class="card__actions" href="{{ path('panel_resource_list', {section: 'sites'}) }}">Все <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+      <div class="card__body">
+        {% for site in sites|slice(0, 8) %}
+          <div class="dash-row">
+            <div class="dash-row__main"><a href="{{ path('panel_site_detail', {id: site.id|default(0)}) }}">{{ site.domain|default(site.name|default('site')) }}</a></div>
+            <div class="dash-row__tags">
+              {% if sslSiteIds[site.id|default(0)]|default(false) %}<span class="bd bd--ok">SSL</span>{% else %}<span class="bd bd--muted">без SSL</span>{% endif %}
+              <span class="bd bd--accent">PHP {{ site.php_version|default('—') }}</span>
+            </div>
+          </div>
+        {% else %}<div class="empty">Сайтов пока нет. <a href="{{ path('panel_resource_new', {section: 'sites'}) }}">Создать сайт</a></div>{% endfor %}
+      </div>
+      <div class="dash-card__foot">{{ sites|length }} сайтов · {{ databases|length }} баз данных · {{ certificates|length }} сертификатов · {{ backups|length }} бэкапов · {{ jobs|length }} заданий</div>
+    </section>
+
+    <section class="card dash-card dash-activity" data-dash-switch aria-labelledby="dash-activity-title">
+      <div class="card__head">
+        <h2 class="card__title" id="dash-activity-title">Активность</h2>
+        <div class="dash-tabs" role="tablist" aria-label="Тип активности">
+          <button class="dash-tab is-active" type="button" role="tab" aria-selected="true" data-tab="events">События</button>
+          <button class="dash-tab" type="button" role="tab" aria-selected="false" data-tab="audit">Аудит</button>
+        </div>
+      </div>
+      <div class="card__body">
+        <div class="dash-panel" role="tabpanel" data-dash-panel="events">
+          {% for event in events|slice(0, 5) %}
+            <div class="dash-event"><span class="dash-event__dot {{ event.level|default('') in ['warning', 'warn', 'error'] ? 'dash-event__dot--warn' : '' }}"></span><div><div class="dash-event__action">{{ event.type|default('event') }}</div><div class="dash-event__meta">{{ event.message|default('') }}</div></div><span class="dash-event__time">{{ event.time|default('')|b200_date }}</span></div>
+          {% else %}<div class="empty">Событий нет</div>{% endfor %}
+        </div>
+        <div class="dash-panel" role="tabpanel" data-dash-panel="audit" hidden>
+          {% for row in audit|slice(0, 5) %}
+            <div class="dash-event"><span class="dash-event__dot"></span><div><div class="dash-event__action">{{ row.action|default('') }}</div><div class="dash-event__meta">{{ row.actor|default('') }} · {{ row.resource|default('') }}</div></div><span class="dash-event__time">{{ row.created_at|default('')|b200_date }}</span></div>
+          {% else %}<div class="empty">Записей нет</div>{% endfor %}
+        </div>
+      </div>
+      <div class="dash-card__foot"><a href="{{ path('panel_resource_list', {section: 'audit'}) }}">Открыть журнал <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+    </section>
+  </div>
+{% endblock %}

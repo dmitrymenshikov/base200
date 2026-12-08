@@ -1,0 +1,78 @@
+{% set current = active|default('') %}
+{% set sections = panel_sections() %}
+{# Child screens (database users, Bearer tokens, site features) live under a
+   parent section; the parent menu item must stay highlighted there. #}
+{% set parentMap = {'database': 'databases', 'site': 'sites', 'user': 'users'} %}
+{% set activeSection = current %}
+{% if sections[current] is defined and sections[current].parent is defined %}
+  {% set activeSection = parentMap[sections[current].parent]|default(current) %}
+{% endif %}
+<aside class="adm__sidebar">
+  <a class="adm__brand" href="{{ path('panel_home') }}">
+    <span class="adm__brand-text">BASE200</span>
+  </a>
+
+  <nav class="adm__nav" data-nav-groups>
+    <details class="adm__group" data-group="overview" open>
+      <summary class="adm__nav-title">Обзор</summary>
+      <a href="{{ path('panel_home') }}" class="{{ activeSection == 'home' ? 'is-active' }}">Главная</a>
+      {% if is_granted('ROLE_ADMIN') %}
+        <a href="{{ path('panel_diagnostics') }}" class="{{ activeSection == 'diagnostics' ? 'is-active' }}">Диагностика</a>
+      {% endif %}
+      {% if sections.services|default(null) is not null %}
+        <a href="{{ path('panel_resource_list', {section: 'services'}) }}" class="{{ activeSection == 'services' ? 'is-active' }}">Сервисы</a>
+      {% endif %}
+    </details>
+
+    {% if sections.users|default(null) is not null %}
+      <details class="adm__group" data-group="access" open>
+        <summary class="adm__nav-title">Доступ</summary>
+        <a href="{{ path('panel_resource_list', {section: 'users'}) }}" class="{{ activeSection == 'users' ? 'is-active' }}">Пользователи</a>
+      </details>
+    {% endif %}
+
+    <details class="adm__group" data-group="hosting" open>
+      <summary class="adm__nav-title">Хостинг</summary>
+      {% for key, label in {'sites': 'Сайты', 'databases': 'Базы данных', 'sftp': 'SFTP', 'php': 'PHP', 'presets': 'Шаблоны nginx', 'ssl': 'SSL', 'redirects': 'Перенаправления'} %}
+        {% if sections[key]|default(null) is not null %}
+          <a href="{{ path('panel_resource_list', {section: key}) }}" class="{{ activeSection == key ? 'is-active' }}">{{ label }}</a>
+        {% endif %}
+      {% endfor %}
+    </details>
+
+    {% if sections.backups|default(null) is not null %}
+      <details class="adm__group" data-group="data" open>
+        <summary class="adm__nav-title">Данные</summary>
+        <a href="{{ path('panel_resource_list', {section: 'backups'}) }}" class="{{ activeSection in ['backups', 'policies'] ? 'is-active' }}">Бэкапы</a>
+        {% if sections.jobs|default(null) is not null %}
+          <a href="{{ path('panel_resource_list', {section: 'jobs'}) }}" class="{{ activeSection == 'jobs' ? 'is-active' }}">Задания</a>
+        {% endif %}
+      </details>
+    {% endif %}
+
+    {% if sections.security|default(null) is not null or sections.settings|default(null) is not null %}
+      <details class="adm__group" data-group="system" open>
+        <summary class="adm__nav-title">Система</summary>
+        {% for key, label in {'security': 'Безопасность', 'tools': 'Инструменты', 'cron': 'Cron', 'audit': 'Аудит'} %}
+          {% if sections[key]|default(null) is not null %}
+            <a href="{{ path('panel_resource_list', {section: key}) }}" class="{{ activeSection == key ? 'is-active' }}">{{ label }}</a>
+          {% endif %}
+        {% endfor %}
+        {% if sections.settings|default(null) is not null %}
+          <a href="{{ path('panel_settings') }}" class="{{ activeSection == 'settings' ? 'is-active' }}">Настройки</a>
+        {% endif %}
+      </details>
+    {% endif %}
+  </nav>
+
+  <div class="adm__sidebar-foot">
+    {% if app.user %}
+      <div class="person">
+        <div class="av av--xs">{{ app.user.userIdentifier|slice(0, 2)|upper }}</div>
+        <div class="person__name">{{ app.user.userIdentifier }}</div>
+      </div>
+      <a class="btn btn--ghost btn--sm" href="{{ path('panel_profile') }}">Профиль</a>
+      <a class="btn btn--ghost btn--sm" href="{{ path('panel_logout') }}">Выйти</a>
+    {% endif %}
+  </div>
+</aside>

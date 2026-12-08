@@ -1,0 +1,2432 @@
+openapi: 3.1.0
+info:
+  title: Base200 API
+  version: 0.1.0
+  description: |
+    Base200 REST API. All routes exist on both listeners:
+
+    * **Local** — Unix socket `/run/base200/api.sock`. Callers that can open the
+      socket (root and the `base200` user) are trusted administrators.
+    * **Remote** — HTTPS on port 8443 (when `api_remote = true`). Every endpoint
+      except `/healthz` and `/api/v1/auth/login` requires a bearer token.
+      `admin` role is required for users, config, audit and job endpoints.
+      When `api_allowlist` is non-empty, the remote listener rejects clients
+      outside the listed IPs/CIDRs (including `/healthz`).
+
+    Errors use a single envelope: `{"error":{"code":"...","message":"..."}}`.
+servers:
+  - url: http://base200
+    description: Local Unix socket
+  - url: https://panel.example.com:8443
+    description: Remote TLS listener (self-signed until Sprint 8)
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+      required: [error]
+    User:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        username: {type: string}
+        email: {type: string}
+        role: {type: string, enum: [admin, user]}
+        is_active: {type: boolean}
+        can_create_sites: {type: boolean, description: Client may create sites for themselves}
+        limit_sites: {type: integer, format: int64, description: 'Site quota: -1 unlimited, 0 forbidden'}
+        limit_databases: {type: integer, format: int64, description: 'Database quota: -1 unlimited, 0 forbidden'}
+        limit_sftp: {type: integer, format: int64, description: 'SFTP account quota: -1 unlimited, 0 forbidden'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+      required: [id, username, role, is_active]
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        username: {type: string}
+        password: {type: string, format: password}
+        name:
+          type: string
+          description: Optional token label, defaults to "api".
+      required: [username, password]
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: Opaque bearer token. Only its SHA-256 is stored.
+        token_type: {type: string, const: Bearer}
+        expires_at: {type: string, format: date-time}
+        user: {$ref: '#/components/schemas/User'}
+      required: [token, token_type, expires_at, user]
+    ConfigKeyUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          description: |
+            One of: panel.domain, updates.mirror, api.socket, helper.socket,
+            db.path, log.dir, log.level, php.default, api.remote, api.bind,
+            api.port, api.allowlist, api.cors_origins, api.tls_cert,
+            api.tls_key, auth.token_ttl_hours.
+        value:
+          type: string
+      required: [key, value]
+    Config:
+      type: object
+      properties:
+        panel_domain: {type: string}
+        updates_mirror: {type: string}
+        api_socket: {type: string}
+        helper_socket: {type: string}
+        db_path: {type: string}
+        log_dir: {type: string}
+        log_level: {type: string}
+        php_default: {type: string}
+        api_remote: {type: boolean}
+        api_bind: {type: string}
+        api_port: {type: integer}
+        api_allowlist:
+          type: array
+          items: {type: string}
+        api_cors_origins:
+          type: array
+          items: {type: string}
+        api_tls_cert: {type: string}
+        api_tls_key: {type: string}
+        auth_token_ttl_hours: {type: integer}
+    Status:
+      type: object
+      properties:
+        service: {type: string, const: base200}
+        version: {type: string}
+        uptime_seconds: {type: integer}
+        time: {type: string, format: date-time}
+        config:
+          type: object
+          properties:
+            panel_domain: {type: string}
+            updates_mirror: {type: string}
+            php_default: {type: string}
+            remote_api: {type: boolean}
+        helper:
+          type: object
+          properties:
+            reachable: {type: boolean}
+            base200d: {type: string}
+        database:
+          type: object
+          properties:
+            ok: {type: boolean}
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{1,31}$'
+        unix_login:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{0,30}[a-z0-9_]$'
+          description: UNIX login used for SFTP/SSH; defaults to username. Fixed after creation.
+        email: {type: string}
+        password: {type: string, format: password, minLength: 8}
+        role: {type: string, enum: [admin, user], default: user}
+      required: [username, password]
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        email: {type: string}
+        role: {type: string, enum: [admin, user]}
+        is_active: {type: boolean}
+        password:
+          type: string
+          format: password
+          minLength: 8
+          description: Changing the password revokes all tokens of that user.
+    AuditEvent:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        actor: {type: string}
+        action: {type: string}
+        resource: {type: string}
+        ip: {type: string}
+        payload: {type: string}
+        created_at: {type: string, format: date-time}
+      required: [id, actor, action, resource, created_at]
+    Job:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        type: {type: string}
+        status: {type: string, enum: [queued, running, done, failed]}
+        payload: {type: string}
+        result: {type: string}
+        error: {type: string}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+      required: [id, type, status]
+    CreateJobRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          description: Registered job type (Sprint 2 includes `system.echo`).
+        payload:
+          type: object
+          description: Arbitrary JSON object passed to the handler.
+      required: [type]
+    CPUMetric:
+      type: object
+      properties:
+        cores: {type: integer}
+        used_percent: {type: number}
+        user_percent: {type: number}
+        system_percent: {type: number}
+        iowait_percent: {type: number}
+    MemoryMetric:
+      type: object
+      properties:
+        total: {type: integer, format: int64, description: Bytes}
+        used: {type: integer, format: int64}
+        free: {type: integer, format: int64}
+        available: {type: integer, format: int64}
+        buffers: {type: integer, format: int64}
+        cached: {type: integer, format: int64}
+        used_percent: {type: number}
+        swap_total: {type: integer, format: int64}
+        swap_used: {type: integer, format: int64}
+        swap_used_percent: {type: number}
+    DiskMetric:
+      type: object
+      properties:
+        mount: {type: string}
+        fstype: {type: string}
+        total: {type: integer, format: int64}
+        used: {type: integer, format: int64}
+        free: {type: integer, format: int64}
+        used_percent: {type: number}
+    NetMetric:
+      type: object
+      properties:
+        interface: {type: string}
+        rx_bytes: {type: integer, format: int64}
+        tx_bytes: {type: integer, format: int64}
+        rx_rate: {type: number, description: Bytes per second}
+        tx_rate: {type: number, description: Bytes per second}
+    ProcessMetric:
+      type: object
+      properties:
+        pid: {type: integer}
+        name: {type: string}
+        command: {type: string}
+        cpu_percent: {type: number}
+        rss_bytes: {type: integer, format: int64}
+        rss_percent: {type: number}
+    MetricSample:
+      type: object
+      properties:
+        time: {type: string, format: date-time}
+        uptime_seconds: {type: number}
+        load1: {type: number}
+        load5: {type: number}
+        load15: {type: number}
+        cpu: {$ref: '#/components/schemas/CPUMetric'}
+        memory: {$ref: '#/components/schemas/MemoryMetric'}
+        disks:
+          type: array
+          items: {$ref: '#/components/schemas/DiskMetric'}
+        network:
+          type: array
+          items: {$ref: '#/components/schemas/NetMetric'}
+        processes:
+          type: array
+          items: {$ref: '#/components/schemas/ProcessMetric'}
+    MetricsResponse:
+      type: object
+      properties:
+        latest: {$ref: '#/components/schemas/MetricSample'}
+        has_data: {type: boolean}
+        history:
+          type: array
+          items: {$ref: '#/components/schemas/MetricSample'}
+    SystemEvent:
+      type: object
+      properties:
+        time: {type: string, format: date-time}
+        level: {type: string, enum: [critical, warning]}
+        type: {type: string, enum: [oom, segfault, hung_task, hardware, collect, cpu.high, memory.high]}
+        source: {type: string}
+        message: {type: string}
+    CollectorStats:
+      type: object
+      properties:
+        samples: {type: integer, format: int64}
+        collect_errors: {type: integer, format: int64}
+        events: {type: integer, format: int64}
+        last_collect: {type: string, format: date-time}
+        last_collect_ms: {type: number}
+        subscribers: {type: integer}
+        history_samples: {type: integer}
+    Site:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        domain: {type: string}
+        aliases:
+          type: array
+          items: {type: string}
+        root: {type: string}
+        preset_key: {type: string}
+        php_version: {type: string}
+        is_active: {type: boolean}
+        custom_index: {type: string}
+        directives: {type: string}
+        config_path: {type: string}
+        config_snapshot: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+      required: [id, name, domain, root, preset_key, is_active]
+    CreateSiteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$'}
+        domain: {type: string}
+        aliases:
+          type: array
+          items: {type: string}
+        preset_key: {type: string}
+        php_version: {type: string, default: "8.4"}
+        custom_index: {type: string, default: index.php}
+        index_content: {type: string, description: "Contents written to the index file; empty means the embedded default start page (internal/sites/default_index.php)"}
+        directives: {type: string, description: Extra raw nginx directives}
+        php_settings:
+          type: object
+          additionalProperties: {type: string}
+          description: Per-site php_admin_value settings, isolated in its own pool
+        eol_confirmed:
+          type: boolean
+          default: false
+          description: Required to select an EOL PHP version
+      required: [name, domain, preset_key]
+    UpdateSiteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        domain: {type: string}
+        aliases:
+          type: array
+          items: {type: string}
+        preset_key: {type: string}
+        php_version: {type: string}
+        is_active: {type: boolean}
+        custom_index: {type: string}
+        index_content: {type: string}
+        directives: {type: string}
+    Preset:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        key: {type: string}
+        name: {type: string}
+        description: {type: string}
+        category: {type: string}
+        version: {type: string}
+        template: {type: string}
+        is_system: {type: boolean}
+        origin_key: {type: string}
+        update_available: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+      required: [id, key, name, template]
+    CreatePresetRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        key: {type: string}
+        name: {type: string}
+        description: {type: string}
+        category: {type: string}
+        version: {type: string}
+        template: {type: string}
+        origin_key: {type: string}
+      required: [key, name, template]
+    UpdatePresetRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        description: {type: string}
+        category: {type: string}
+        version: {type: string}
+        template: {type: string}
+
+    PHPVersion:
+      type: object
+      properties:
+        version: {type: string, example: "8.4"}
+        status: {type: string, enum: [eol, security-only, active]}
+        eol_date: {type: string}
+        security_date: {type: string}
+        installed: {type: boolean}
+        enabled: {type: boolean}
+        is_default: {type: boolean}
+        metadata_source: {type: string, enum: [builtin, manual, endoflife.date]}
+    PHPModule:
+      type: object
+      properties:
+        version: {type: string}
+        name: {type: string}
+        installed: {type: boolean}
+        enabled: {type: boolean}
+    PHPVersionPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
+        is_default: {type: boolean}
+        status: {type: string, enum: [eol, security-only, active]}
+        eol_date: {type: string}
+    PHPModulePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
+      required: [enabled]
+    InstallModuleRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string}
+      required: [name]
+
+    UserSitesUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        site_ids:
+          type: array
+          items: {type: integer, format: int64}
+      required: [site_ids]
+    SFTPAccount:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        user_id: {type: integer, format: int64}
+        site_id: {type: integer, format: int64, nullable: true, description: Optional label only; 0/null means all sites}
+        username: {type: string}
+        public_key: {type: string}
+        is_active: {type: boolean}
+        created_at: {type: string, format: date-time}
+    CreateSFTPRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        user_id: {type: integer, format: int64, description: Admin only; clients always create for themselves}
+        site_id: {type: integer, format: int64, description: Optional label, not an access boundary}
+        username: {type: string, description: 'UNIX login for the extra FTP account; defaults to b2s-<login> for CLI compatibility. No prefix is required'}
+        password: {type: string, format: password}
+        public_key: {type: string}
+    SFTPPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        is_active: {type: boolean}
+        password: {type: string, format: password, description: Empty or absent keeps the current password}
+        public_key: {type: string, description: Empty string removes the key}
+
+    Service:
+      type: object
+      properties:
+        name: {type: string, enum: [redis, memcached, postgresql, mysql]}
+        package: {type: string}
+        unit: {type: string}
+        installed: {type: boolean}
+        active: {type: boolean}
+        port: {type: integer}
+        memory_mb: {type: integer}
+        bind: {type: string}
+        config: {type: string}
+    ServiceConfigPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        port: {type: integer, minimum: 1, maximum: 65535}
+        memory_mb: {type: integer, minimum: 16, maximum: 65536}
+        bind: {type: string, enum: [127.0.0.1, localhost, "0.0.0.0"]}
+    ServiceActionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        action: {type: string, enum: [start, stop, restart, reload]}
+      required: [action]
+
+    Certificate:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        site_id: {type: integer, format: int64, description: 0 for the panel domain}
+        domains:
+          type: array
+          items: {type: string}
+        cert_path: {type: string}
+        key_path: {type: string}
+        expires_at: {type: string, format: date-time}
+        issuer: {type: string}
+        status: {type: string, enum: [active, revoked]}
+        renewed_at: {type: string}
+        days_left: {type: integer}
+    SSLIssueRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        site_id: {type: integer, format: int64, default: 0}
+        domains:
+          type: array
+          items: {type: string}
+        dry_run: {type: boolean, default: false}
+    SSLRenewRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        dry_run: {type: boolean, default: false}
+    SSLRevokeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        id: {type: integer, format: int64}
+      required: [id]
+
+    SiteFeature:
+      type: object
+      properties:
+        site_id: {type: integer, format: int64}
+        feature: {type: string}
+        enabled: {type: boolean}
+        settings:
+          type: object
+          additionalProperties: {type: string}
+    FeatureUpdate:
+      type: object
+      properties:
+        features:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: {type: string}
+      required: [features]
+    UFWRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        action: {type: string, enum: [status, enable, disable, allow, deny]}
+        port: {type: integer, minimum: 1, maximum: 65535}
+      required: [action]
+    CronJob:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        user_id: {type: integer, format: int64}
+        site_id: {type: integer, format: int64}
+        schedule: {type: string, example: "*/5 * * * *"}
+        command: {type: string}
+        enabled: {type: boolean}
+        created_at: {type: string, format: date-time}
+    CreateCronRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        user_id: {type: integer, format: int64}
+        site_id: {type: integer, format: int64, default: 0}
+        schedule: {type: string}
+        command: {type: string}
+      required: [user_id, schedule, command]
+
+    BackupPolicy:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        owner_id: {type: integer, format: int64}
+        name: {type: string}
+        site_ids:
+          type: array
+          items: {type: integer, format: int64}
+        db_ids:
+          type: array
+          items: {type: integer, format: int64}
+        schedule: {type: string, example: "0 3 * * *"}
+        retention: {type: integer, description: Number of archives to keep}
+        compression_level: {type: integer, minimum: 1, maximum: 9, default: 3}
+        format: {type: string, example: tar.gz}
+        enabled: {type: boolean}
+    CreateBackupPolicyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        owner_id: {type: integer, format: int64}
+        name: {type: string}
+        site_ids:
+          type: array
+          items: {type: integer, format: int64}
+        db_ids:
+          type: array
+          items: {type: integer, format: int64}
+        schedule: {type: string}
+        retention: {type: integer, default: 7}
+        compression_level: {type: integer, minimum: 1, maximum: 9, default: 3}
+        enabled: {type: boolean, default: true}
+      required: [owner_id, name, schedule]
+    UpdateBackupPolicyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        owner_id: {type: integer, format: int64}
+        name: {type: string}
+        site_ids:
+          type: array
+          items: {type: integer, format: int64}
+        db_ids:
+          type: array
+          items: {type: integer, format: int64}
+        schedule: {type: string}
+        retention: {type: integer, minimum: 1, maximum: 365}
+        compression_level: {type: integer, minimum: 1, maximum: 9}
+        enabled: {type: boolean}
+    Backup:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        policy_id: {type: integer, format: int64}
+        kind: {type: string, enum: [user, panel]}
+        name: {type: string}
+        path: {type: string}
+        size_bytes: {type: integer, format: int64}
+        checksum: {type: string}
+        status: {type: string, enum: [running, done, failed]}
+        error: {type: string}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string}
+    BackupRunRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        policy_id: {type: integer, format: int64}
+      required: [policy_id]
+    BackupRestoreRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        backup_id: {type: integer, format: int64}
+      required: [backup_id]
+
+    Database:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        engine: {type: string, enum: [postgresql, mysql]}
+        owner_id: {type: integer}
+        status: {type: string}
+        site_ids: {type: array, items: {type: integer}}
+        created_at: {type: string}
+        updated_at: {type: string}
+    DBUser:
+      type: object
+      properties:
+        id: {type: integer}
+        database_id: {type: integer}
+        username: {type: string}
+        password: {type: string, description: Plaintext, returned only on create/password change}
+        owner_id: {type: integer}
+        created_at: {type: string}
+    BasicAuthUser:
+      type: object
+      properties:
+        id: {type: integer}
+        site_id: {type: integer}
+        username: {type: string}
+        created_at: {type: string}
+    Redirect:
+      type: object
+      properties:
+        id: {type: integer}
+        site_id: {type: integer}
+        source: {type: string}
+        target: {type: string}
+        code: {type: integer, enum: [301, 302, 307, 308]}
+        enabled: {type: boolean}
+        priority: {type: integer}
+        created_at: {type: string}
+        updated_at: {type: string}
+    SiteView:
+      allOf:
+        - $ref: '#/components/schemas/Site'
+        - type: object
+          properties:
+            owner_ids: {type: array, items: {type: integer}, maxItems: 1, description: 'Ровно один владелец: каталог сайта и права на файлы принадлежат ему'}
+            database_ids: {type: array, items: {type: integer}}
+    CreateDatabaseRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        engine: {type: string, enum: [postgresql, mysql], default: postgresql}
+        owner_id: {type: integer}
+    DatabaseUserRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string, minLength: 8}
+    FileRoot:
+      type: object
+      properties:
+        path: {type: string, description: Absolute directory the caller may browse}
+        label: {type: string, description: Display name shown in the panel}
+      required: [path, label]
+    FileEntry:
+      type: object
+      properties:
+        name: {type: string}
+        path: {type: string}
+        is_dir: {type: boolean}
+        size: {type: integer, format: int64}
+        modified_at: {type: string, format: date-time}
+    FileListing:
+      type: object
+      properties:
+        path: {type: string}
+        entries:
+          type: array
+          items: {$ref: '#/components/schemas/FileEntry'}
+        roots:
+          type: array
+          items: {$ref: '#/components/schemas/FileRoot'}
+      required: [path, entries, roots]
+    FileContent:
+      type: object
+      properties:
+        path: {type: string}
+        binary: {type: boolean}
+        content: {type: string, description: Present when binary is false}
+        content_b64: {type: string, description: Base64, present when binary is true}
+        size: {type: integer, format: int64}
+      required: [path, binary, size]
+    RedirectRequest:
+      type: object
+      required: [source, target, code]
+      properties:
+        source: {type: string, description: Path starting with /}
+        target: {type: string}
+        code: {type: integer, enum: [301, 302, 307, 308]}
+        priority: {type: integer}
+        enabled: {type: boolean}
+    TokenIssueRequest:
+      type: object
+      properties:
+        name: {type: string}
+        ttl_hours: {type: integer}
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: ok
+          content:
+            text/plain:
+              schema: {type: string}
+  /api/v1/auth/login:
+    post:
+      summary: Exchange credentials for a bearer token
+      security: []
+      description: Rate limited to 10 attempts per minute per client IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '200':
+          description: Token issued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoginResponse'}
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429':
+          description: Too many attempts
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke the current bearer token
+      security: [{bearerAuth: []}]
+      responses:
+        '204':
+          description: Revoked (no-op for local trusted calls)
+  /api/v1/auth/password:
+    post:
+      summary: Change the signed-in user's password (other sessions are revoked)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                user_id: {type: integer, format: int64, description: "Required for trusted local-socket calls from the panel"}
+                current_password: {type: string}
+                new_password: {type: string, minLength: 8}
+      responses:
+        '200': {description: Password changed}
+        '401': {description: Current password is incorrect}
+  /api/v1/auth/me:
+    get:
+      summary: Current account
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: User profile (local calls return a synthetic local admin)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/system/status:
+    get:
+      summary: Service status
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Status
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Status'}
+  /api/v1/system/config:
+    get:
+      summary: Read configuration (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Configuration
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Config'}
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    patch:
+      summary: Update one configuration key (admin)
+      security: [{bearerAuth: []}]
+      description: |
+        The file is written atomically through the root helper. Changes to
+        `api.*` require a `base200d` restart; the response carries
+        `X-Base200-Restart-Required: true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfigKeyUpdate'}
+      responses:
+        '200':
+          description: Updated configuration
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Config'}
+        '400':
+          description: Unknown key or invalid value
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/system/boot-check:
+    get:
+      summary: Check that required modules are enabled and active (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Per-unit state; ok=false if any module is down
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  units:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        unit: {type: string}
+                        enabled: {type: string}
+                        active: {type: string}
+                        ok: {type: boolean}
+        '503':
+          description: Root helper unavailable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/system/reboot:
+    post:
+      summary: Gracefully reboot the server (admin)
+      description: |
+        The root helper enables Base200, nginx, ssh, fail2ban, cron, all
+        installed PHP pools and managed services at boot, then schedules
+        `systemctl reboot`. The response is sent before the system starts
+        shutting down; poll `/api/v1/system/boot-check` after it comes back.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Reboot scheduled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, example: rebooting}
+                  units: {type: array, items: {type: string}}
+                  enabled: {type: array, items: {type: string}}
+                  warnings: {type: array, items: {type: string}}
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '502':
+          description: Root helper failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/users:
+    get:
+      summary: List users (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/User'}
+    post:
+      summary: Create a user (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateUserRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '409':
+          description: Username already exists
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/me/quotas:
+    get:
+      summary: Own hosting permissions and usage (any authenticated user)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Quotas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  can_create_sites: {type: boolean}
+                  limits:
+                    type: object
+                    properties:
+                      sites: {type: integer, format: int64}
+                      databases: {type: integer, format: int64}
+                      sftp: {type: integer, format: int64}
+                  usage:
+                    type: object
+                    properties:
+                      sites: {type: integer, format: int64}
+                      databases: {type: integer, format: int64}
+                      sftp: {type: integer, format: int64}
+  /api/v1/sites/usage:
+    get:
+      summary: Per-site usage for diagnostics (admin sees all, a client only own sites)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: window
+          in: query
+          schema: {type: string, enum: [1h, 24h, 7d], default: 1h}
+      responses:
+        '200':
+          description: Per-site requests, errors, CPU, RSS and disk
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  window: {type: string}
+                  collector: {type: boolean}
+                  sites:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        site_id: {type: integer, format: int64}
+                        name: {type: string}
+                        domain: {type: string}
+                        requests: {type: integer, format: int64}
+                        errors_4xx: {type: integer, format: int64}
+                        errors_5xx: {type: integer, format: int64}
+                        bytes: {type: integer, format: int64}
+                        avg_ms: {type: number}
+                        error_rate: {type: number}
+                        cpu_percent: {type: number}
+                        rss_bytes: {type: integer, format: int64}
+                        disk_bytes: {type: integer, format: int64}
+  /api/v1/users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      summary: Get a user (admin or self)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: User
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    patch:
+      summary: Update a user (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateUserRequest'}
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '409':
+          description: Attempt to remove the last active admin
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    delete:
+      summary: Delete a user (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204':
+          description: Deleted
+        '409':
+          description: Cannot delete self or the last active admin
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/audit:
+    get:
+      summary: Recent audit events (admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, default: 100, maximum: 500}
+        - name: offset
+          in: query
+          schema: {type: integer, default: 0}
+      responses:
+        '200':
+          description: Events, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/AuditEvent'}
+  /api/v1/jobs:
+    get:
+      summary: List jobs (admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, default: 50, maximum: 200}
+      responses:
+        '200':
+          description: Jobs, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Job'}
+    post:
+      summary: Enqueue a job (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateJobRequest'}
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        '400':
+          description: Unknown job type or invalid payload
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/jobs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      summary: Get a job (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Job
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/metrics:
+    get:
+      summary: Latest host metrics and short history
+      security: [{bearerAuth: []}]
+      description: Any authenticated role may read metrics. Samples are kept in memory only.
+      parameters:
+        - name: minutes
+          in: query
+          schema: {type: integer, default: 10, minimum: 1, maximum: 1440}
+      responses:
+        '200':
+          description: Metrics
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MetricsResponse'}
+        '400':
+          description: Invalid minutes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: Collector not running
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/metrics/stream:
+    get:
+      summary: Server-sent events with live samples and alerts
+      security: [{bearerAuth: []}]
+      description: |
+        Emits `event: sample` for each collection and `event: event` for OOM
+        and threshold alerts. A `: keepalive` comment is sent every 15s.
+      responses:
+        '200':
+          description: text/event-stream
+          content:
+            text/event-stream:
+              schema: {type: string}
+  /api/v1/metrics/stats:
+    get:
+      summary: Collector overhead counters (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Stats
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CollectorStats'}
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/events:
+    get:
+      summary: Recent critical system events (admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, default: 50, minimum: 1, maximum: 200}
+      responses:
+        '200':
+          description: Events, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SystemEvent'}
+        '403':
+          description: Admin role required
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/sites:
+    get:
+      summary: List sites (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Sites
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Site'}
+    post:
+      summary: Create a site and apply its nginx config (admin)
+      security: [{bearerAuth: []}]
+      description: |
+        Creates /var/www/<name>, writes the index file, renders the preset,
+        runs `nginx -t` and reloads nginx. On failure files and the DB row are
+        rolled back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSiteRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Site'}
+        '400':
+          description: Validation error or unknown preset
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: Name or domain already exists
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '502':
+          description: Helper or nginx failure (rolled back)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/sites/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      summary: Get a site (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Site
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Site'}
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    patch:
+      summary: Update a site and re-apply its config (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateSiteRequest'}
+      responses:
+        '200':
+          description: Updated site
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Site'}
+        '502':
+          description: Apply failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    delete:
+      summary: Delete a site, its config and files (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204':
+          description: Deleted
+        '502':
+          description: Helper or nginx failure
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/sites/{id}/apply:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    post:
+      summary: Re-render and reload a site config (admin)
+      security: [{bearerAuth: []}]
+      description: Backs up the previous config to /var/lib/base200/snapshots first.
+      responses:
+        '200':
+          description: Applied
+        '502':
+          description: nginx test or reload failed; previous config restored
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/sites/{id}/log-settings:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    put:
+      summary: Set the per-site nginx log rotation policy (admin)
+      security: [{bearerAuth: []}]
+      description: |
+        Journals live in /var/log/base200/sites/<site>; the panel rotates them
+        with its own timer (every minute), so `max_mb` is a real size ceiling.
+        `keep` is the number of rotated files, `rotate` is hourly|daily|weekly.
+        Values: rotate ∈ {hourly,daily,weekly}, keep 0..30, max_mb 0..10240
+        (0 disables the ceiling).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rotate, keep, max_mb]
+              properties:
+                rotate: {type: string, enum: [hourly, daily, weekly]}
+                keep: {type: integer, minimum: 0, maximum: 30}
+                max_mb: {type: integer, minimum: 0, maximum: 10240}
+      responses:
+        '200':
+          description: Saved; the logrotate fragment is rewritten
+        '400':
+          description: Invalid policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/presets:
+    get:
+      summary: List presets (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: System presets first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Preset'}
+    post:
+      summary: Create a custom preset (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatePresetRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preset'}
+        '409':
+          description: Key already exists
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/presets/restore-defaults:
+    post:
+      summary: Restore all system presets from the binary (admin)
+      security: [{bearerAuth: []}]
+      description: Idempotent; custom presets are never touched.
+      responses:
+        '200':
+          description: Number of changed presets
+  /api/v1/presets/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      summary: Get a preset (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Preset
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preset'}
+    patch:
+      summary: Edit a preset, including system presets (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdatePresetRequest'}
+      responses:
+        '200':
+          description: Updated preset
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preset'}
+    delete:
+      summary: Delete a preset (admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: force
+          in: query
+          description: Detach sites that use the preset (their config_snapshot is kept)
+          schema: {type: boolean, default: false}
+      responses:
+        '204':
+          description: Deleted
+        '409':
+          description: Preset is in use; pass force=1
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/presets/{id}/duplicate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    post:
+      summary: Clone a preset with a new key (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '201':
+          description: New preset with is_system=false and origin_key set
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preset'}
+  /api/v1/php/versions:
+    get:
+      summary: PHP lifecycle registry (admin)
+      security: [{bearerAuth: []}]
+      description: Metadata is built into the binary; offline by default.
+      responses:
+        '200':
+          description: Versions ordered oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PHPVersion'}
+  /api/v1/php/versions/refresh:
+    post:
+      summary: Refresh lifecycle metadata from endoflife.date (admin)
+      security: [{bearerAuth: []}]
+      description: Explicit opt-in; manual overrides are preserved.
+      responses:
+        '200':
+          description: Number of updated versions
+        '502':
+          description: External source unavailable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/php/versions/{version}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        schema: {type: string, example: "8.4"}
+    get:
+      summary: Get one PHP version (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Version
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PHPVersion'}
+    patch:
+      summary: Toggle/default state or override metadata (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PHPVersionPatch'}
+      responses:
+        '200':
+          description: Updated version
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PHPVersion'}
+        '400':
+          description: Version is not installed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/php/versions/{version}/install:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      summary: Install a PHP version asynchronously via ondrej/php (admin)
+      security: [{bearerAuth: []}]
+      description: Returns a queued `php.install` job. apt retries on transient mirror errors.
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        '409':
+          description: Already installed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/php/versions/{version}/modules:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      summary: List modules of a PHP version (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Modules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PHPModule'}
+    post:
+      summary: Install a module asynchronously (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InstallModuleRequest'}
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+  /api/v1/php/versions/{version}/modules/{name}:
+    parameters:
+      - name: version
+        in: path
+        required: true
+        schema: {type: string}
+      - name: name
+        in: path
+        required: true
+        schema: {type: string}
+    patch:
+      summary: Enable or disable a module with phpenmod/phpdismod (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PHPModulePatch'}
+      responses:
+        '200':
+          description: Updated module
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PHPModule'}
+    delete:
+      summary: Remove a module asynchronously (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+  /api/v1/users/{id}/sites:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      summary: Site ids owned by a user (admin or self)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Site ids
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: integer, format: int64}
+    put:
+      summary: Replace a user's site ownership (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UserSitesUpdate'}
+      responses:
+        '200':
+          description: Updated ownership
+  /api/v1/sftp:
+    get:
+      summary: List extra SFTP accounts (admin sees all, users see their own)
+      description: Optional extra logins; every panel account already has SFTP through its UNIX login.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SFTPAccount'}
+    post:
+      summary: Create an extra SFTP account with chroot (admin or the owner)
+      security: [{bearerAuth: []}]
+      description: |
+        Creates a UNIX account (nologin), chroot into the owner's home, and a
+        per-login authorized_keys file outside the chroot. Regenerates
+        `/etc/ssh/sshd_config.d/base200.conf`, runs `sshd -t` and reloads ssh.
+        The generated password is returned only in this response when no
+        password was supplied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSFTPRequest'}
+      responses:
+        '201':
+          description: Created
+        '409':
+          description: Username already exists
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '502':
+          description: sshd validation or reload failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/sftp/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      summary: Get one extra SFTP account (admin or the owner)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Account
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SFTPAccount'}
+    patch:
+      summary: Enable/disable an account or rotate its password/key (admin or the owner)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SFTPPatch'}
+      responses:
+        '200':
+          description: Updated account
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SFTPAccount'}
+    delete:
+      summary: Delete an SFTP account (admin or the owner)
+      security: [{bearerAuth: []}]
+      responses:
+        '204':
+          description: Deleted
+  /api/v1/sftp/{id}/reset-password:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    post:
+      summary: Generate a new password for an extra SFTP account (admin or the owner)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: New password shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  username: {type: string}
+                  password: {type: string}
+                  home: {type: string}
+  /api/v1/services:
+    get:
+      summary: List managed services and their systemd state (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Services
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Service'}
+  /api/v1/services/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: {type: string, enum: [redis, memcached, postgresql, mysql]}
+    get:
+      summary: Get a service (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Service
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Service'}
+    delete:
+      summary: Remove a service via Job (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+    patch:
+      summary: Apply port/memory/bind and restart the unit (admin)
+      security: [{bearerAuth: []}]
+      description: The previous config is restored if restart fails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ServiceConfigPatch'}
+      responses:
+        '200':
+          description: Updated service
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Service'}
+  /api/v1/services/{name}/install:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      summary: Install a service via Job (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+  /api/v1/services/{name}/action:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      summary: start/stop/restart/reload a service (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ServiceActionRequest'}
+      responses:
+        '200':
+          description: Resulting state
+  /api/v1/ssl/certificates:
+    get:
+      summary: List certificates with expiry warnings (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Certificates
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Certificate'}
+  /api/v1/ssl/issue:
+    post:
+      summary: Issue a certbot HTTP-01 certificate (admin)
+      security: [{bearerAuth: []}]
+      description: |
+        Uses webroot `/var/lib/base200/acme`. For sites the HTTPS nginx profile
+        is rendered on apply; for the panel domain the certificate is copied
+        into the daemon-readable TLS directory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SSLIssueRequest'}
+      responses:
+        '201':
+          description: Issued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Certificate'}
+        '502':
+          description: certbot failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/ssl/renew:
+    post:
+      summary: Run certbot renew (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SSLRenewRequest'}
+      responses:
+        '200':
+          description: Renewal output
+  /api/v1/ssl/revoke:
+    post:
+      summary: Revoke a certificate (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SSLRevokeRequest'}
+      responses:
+        '200':
+          description: Revoked
+  /api/v1/system/ssl/renewed:
+    post:
+      summary: Certbot deploy hook — refresh expiry and reload nginx (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Number of certificates refreshed
+  /api/v1/sites/{id}/features:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      summary: List web features of a site (admin or owner)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Features
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SiteFeature'}
+    put:
+      summary: Apply web features and re-render nginx config (admin)
+      security: [{bearerAuth: []}]
+      description: |
+        Supported features: gzip, brotli, cache, hotlink, error_pages,
+        ip_whitelist, ip_blacklist, rate_limit, basic_auth, redirect, maintenance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeatureUpdate'}
+      responses:
+        '200':
+          description: Updated features
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SiteFeature'}
+  /api/v1/sites/{id}/logs:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+      - name: file
+        in: query
+        schema: {type: string, enum: [access, error], default: access}
+      - name: lines
+        in: query
+        schema: {type: integer, default: 100}
+    get:
+      summary: Tail a site log file (admin or owner)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Log lines
+  /api/v1/security/banned:
+    get:
+      summary: Banned IP addresses from fail2ban (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Raw fail2ban output
+  /api/v1/security/ufw:
+    post:
+      summary: Run a ufw action (admin)
+      security: [{bearerAuth: []}]
+      description: Denying port 22 is rejected to avoid locking out SSH.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UFWRequest'}
+      responses:
+        '200':
+          description: Command output
+  /api/v1/cron:
+    get:
+      summary: List cron jobs (admin sees all, users see their own)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/CronJob'}
+    post:
+      summary: Create a cron job (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateCronRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CronJob'}
+  /api/v1/cron/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    delete:
+      summary: Delete a cron job (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204':
+          description: Deleted
+  /api/v1/backups/policies:
+    get:
+      summary: List backup policies (admin sees all, users see their own)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Policies
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/BackupPolicy'}
+    post:
+      summary: Create a backup policy (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateBackupPolicyRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BackupPolicy'}
+  /api/v1/backups/policies/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: integer, format: int64}
+    get:
+      summary: Read one backup policy (own policy for non-admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BackupPolicy'}
+    patch:
+      summary: Update a backup policy (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateBackupPolicyRequest'}
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BackupPolicy'}
+    delete:
+      summary: Delete a backup policy (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204':
+          description: Deleted
+  /api/v1/backups:
+    get:
+      summary: List backup archives (admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: policy_id
+          in: query
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: Backups
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Backup'}
+  /api/v1/backups/archive/{id}/download:
+    get:
+      summary: Download a finished archive as an octet-stream (admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: Archive bytes
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '409': {description: Archive is not available}
+  /api/v1/backups/archive/{id}:
+    delete:
+      summary: Delete an archive file and its record (admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '204': {description: Archive deleted}
+        '404': {description: Backup not found}
+  /api/v1/backups/run:
+    post:
+      summary: Run a backup policy via Job (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BackupRunRequest'}
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+  /api/v1/backups/restore:
+    post:
+      summary: Restore a backup via Job; a pre-restore snapshot is taken (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BackupRestoreRequest'}
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+  /api/v1/system/backups:
+    post:
+      summary: Back up Base200's own SQLite state and config (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '202':
+          description: Job queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+  /api/v1/databases:
+    get:
+      summary: List databases (own databases for non-admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Databases
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Database'}}
+    post:
+      summary: Create a PostgreSQL or MySQL database
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateDatabaseRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Database'}
+  /api/v1/databases/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: Get a database
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Database, content: {application/json: {schema: {$ref: '#/components/schemas/Database'}}}}
+    patch:
+      summary: Rename a database
+      security: [{bearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {name: {type: string}}}
+      responses:
+        '200': {description: Updated database}
+    delete:
+      summary: Drop a database (admin or owner)
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Deleted}
+  /api/v1/databases/{id}/users:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: List database users
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Users, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/DBUser'}}}}}
+    post:
+      summary: Create a database user, grant privileges and return the password once
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DatabaseUserRequest'}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/DBUser'}}}}
+  /api/v1/databases/{id}/users/{username}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: username, in: path, required: true, schema: {type: string}}
+    patch:
+      summary: Change a database user password and/or access level
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DatabaseUserRequest'}
+      responses:
+        '200': {description: Updated}
+    delete:
+      summary: Drop a database user
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Deleted}
+    get:
+      summary: Get one database user (used by the panel edit form)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: User, content: {application/json: {schema: {$ref: '#/components/schemas/DBUser'}}}}
+        '404': {description: Database or user not found}
+  /api/v1/databases/{id}/dump:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    post:
+      summary: Create a plain SQL dump of a PostgreSQL or MySQL database
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Dump path}
+  /api/v1/databases/{id}/restore:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    post:
+      summary: Restore a previously created SQL dump
+      security: [{bearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [path], properties: {path: {type: string}}}
+      responses:
+        '200': {description: Restored}
+  /api/v1/sites/{id}/databases:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: Get database ids bound to a site
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Ids, content: {application/json: {schema: {type: array, items: {type: integer}}}}}
+    put:
+      summary: Bind databases to a site and inject DB_* variables into php-fpm (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: array, items: {type: integer}}
+      responses:
+        '200': {description: Ids}
+  /api/v1/sites/{id}/usage:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: Read-only disk usage of the site files and its bound databases
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Usage snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  site_bytes: {type: integer, format: int64}
+                  total_bytes: {type: integer, format: int64}
+                  error: {type: string}
+                  databases:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer, format: int64}
+                        name: {type: string}
+                        bytes: {type: integer, format: int64}
+                        error: {type: string}
+  /api/v1/sites/{id}/basic-auth:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: List htpasswd users of a site
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Users, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/BasicAuthUser'}}}}}
+    post:
+      summary: Add an htpasswd user (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DatabaseUserRequest'}
+      responses:
+        '201': {description: Created}
+  /api/v1/sites/{id}/basic-auth/{username}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: username, in: path, required: true, schema: {type: string}}
+    patch:
+      summary: Change a Basic Auth password (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [password], properties: {password: {type: string}}}
+      responses:
+        '200': {description: Updated}
+    delete:
+      summary: Remove a Basic Auth user (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Deleted}
+  /api/v1/sites/{id}/redirects:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: List redirect rules of a site
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Rules, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Redirect'}}}}}
+    post:
+      summary: Add a redirect rule and apply nginx config (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RedirectRequest'}
+      responses:
+        '201': {description: Created}
+  /api/v1/redirects/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    patch:
+      summary: Edit a redirect rule (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RedirectRequest'}
+      responses:
+        '200': {description: Updated}
+    delete:
+      summary: Delete a redirect rule (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Deleted}
+  /api/v1/users/{id}/tokens:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: List bearer tokens of a user
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Tokens, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Token'}}}}}
+    post:
+      summary: Issue a bearer token (plaintext returned once)
+      security: [{bearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TokenIssueRequest'}
+      responses:
+        '201': {description: Issued, content: {application/json: {schema: {type: object, properties: {token: {$ref: '#/components/schemas/Token'}, plain: {type: string}}}}}}
+  /api/v1/tokens/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    delete:
+      summary: Revoke a bearer token
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Revoked}
+  /api/v1/cron/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    patch:
+      summary: Edit schedule, command or enabled state of a cron job (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                schedule: {type: string}
+                command: {type: string}
+                site_id: {type: integer}
+                enabled: {type: boolean}
+      responses:
+        '200': {description: Updated job, content: {application/json: {schema: {$ref: '#/components/schemas/CronJob'}}}}
+  /api/v1/files:
+    get:
+      summary: List a directory the caller owns (read-only browser used by the panel)
+      description: |
+        Without `path`, the first allowed root is used. Administrators may browse
+        `/var/www/users`; other users only their home and the sites they own.
+        Symlinks and `..` outside an allowed root are rejected with 400/403.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: path
+          in: query
+          required: false
+          schema: {type: string, description: Absolute path inside an allowed root}
+      responses:
+        '200': {description: Listing, content: {application/json: {schema: {$ref: '#/components/schemas/FileListing'}}}}
+        '400': {description: Invalid path, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Path outside the caller's roots, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '502': {description: Privileged helper error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/files/content:
+    get:
+      summary: Read a file (text as-is, binary as base64); no write operations exist
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: {type: string, description: Absolute path inside an allowed root}
+      responses:
+        '200': {description: File content, content: {application/json: {schema: {$ref: '#/components/schemas/FileContent'}}}}
+        '400': {description: Invalid path, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Path outside the caller's roots, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '502': {description: Privileged helper error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}

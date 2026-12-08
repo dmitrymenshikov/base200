@@ -1,0 +1,78 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}Перезагрузка сервера — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Обзор</span> <span class="adm__crumb-sep">/</span> Перезагрузка{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Перезагрузка сервера</h1>
+      <p class="adm__page-sub">Мягкая перезагрузка запущена · модули включены в автозапуск</p>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  <section class="card card--narrow" data-reboot-check data-check-url="{{ path('panel_system_reboot_check') }}">
+    <div class="card__head">
+      <span class="card__title">Ожидание загрузки</span>
+      <span class="card__sub" data-reboot-state role="status">Сервер останавливается…</span>
+    </div>
+    <div class="card__body">
+      <p>Панель и сайты будут недоступны, пока система перезагружается. Это обычно занимает меньше минуты. Страница проверит состояние модулей автоматически.</p>
+      {% if enabled is not empty %}
+        <p class="u-muted">Включено в автозапуск перед перезагрузкой: {{ enabled|join(', ') }}.</p>
+      {% endif %}
+      {% if warnings is not empty %}
+        <div class="note note--warn">Не удалось включить автоматически: {{ warnings|join('; ') }}. Проверьте эти модули после загрузки.</div>
+      {% endif %}
+      <div class="note note--info" data-reboot-detail hidden></div>
+      <a class="btn btn--primary" href="{{ path('panel_home') }}">Перейти к обзору</a>
+    </div>
+  </section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var box = document.querySelector('[data-reboot-check]');
+  if (!box) return;
+  var url = box.getAttribute('data-check-url');
+  var state = box.querySelector('[data-reboot-state]');
+  var detail = box.querySelector('[data-reboot-detail]');
+  var tries = 0;
+
+  function check() {
+    fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) throw new Error('api down');
+        return response.json();
+      })
+      .then(function (data) {
+        if (data.ok) {
+          state.textContent = 'Сервер готов к работе';
+          detail.hidden = true;
+          return;
+        }
+        state.textContent = 'Модули ещё запускаются…';
+        var bad = (data.units || []).filter(function (unit) { return !unit.ok; });
+        if (bad.length) {
+          detail.hidden = false;
+          detail.textContent = 'Проверьте: ' + bad.map(function (unit) {
+            return unit.unit + ' (' + unit.active + ', автозапуск: ' + unit.enabled + ')';
+          }).join('; ');
+        }
+      })
+      .catch(function () {
+        state.textContent = 'Ожидание ответа ядра…';
+      })
+      .then(function () {
+        if (++tries < 40 && state.textContent !== 'Сервер готов к работе') {
+          setTimeout(check, 3000);
+        }
+      });
+  }
+  setTimeout(check, 8000);
+})();
+</script>
+{% endblock %}

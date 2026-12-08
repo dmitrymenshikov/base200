@@ -1,0 +1,91 @@
+{% extends 'admin/base.html.twig' %}
+{% import 'admin/_partials/icons.html.twig' as icons %}
+
+{% set domain = site.domain|default('—') %}
+{% set rotate = site.log_rotate|default('daily') %}
+{% set keep = site.log_keep|default(5) %}
+{% set maxMb = site.log_max_mb|default(100) %}
+
+{% block title %}Журналы {{ domain }} — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Управление</span> <span class="adm__crumb-sep">/</span> <a href="{{ path('panel_resource_list', {section: 'sites'}) }}">Сайты</a> <span class="adm__crumb-sep">/</span> <a href="{{ path('panel_site_detail', {id: siteId}) }}">{{ domain }}</a> <span class="adm__crumb-sep">/</span> Журналы{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Журналы {{ domain }}</h1>
+      <p class="adm__page-sub">Последние 300 строк · <code>{{ path|default('—') }}</code></p>
+    </div>
+    <div class="adm__page-actions">
+      <a class="btn" href="{{ path('panel_site_detail', {id: siteId}) }}">{{ icons.action('back') }}К сайту</a>
+      <a class="btn {{ file == 'access' ? 'btn--primary' : '' }}" href="{{ path('panel_site_logs', {id: siteId, file: 'access'}) }}">Access</a>
+      <a class="btn {{ file == 'error' ? 'btn--primary' : '' }}" href="{{ path('panel_site_logs', {id: siteId, file: 'error'}) }}">Error</a>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}
+    <div class="note note--danger" role="alert"><strong>Не удалось прочитать журнал</strong><br>{{ error }}</div>
+  {% endif %}
+
+  {% if is_granted('ROLE_ADMIN') %}
+    <div class="card">
+      <div class="card__head">
+        <h2 class="card__title">Ротация журналов</h2>
+        <span class="card__sub">
+          {%- if maxMb > 0 -%}
+            потолок: {{ keep }} × {{ maxMb }} МБ ≈ {{ keep * maxMb }} МБ на сайт
+          {%- else -%}
+            размер не ограничен, только по времени
+          {%- endif -%}
+        </span>
+      </div>
+      <div class="card__body">
+        <form method="post" action="{{ path('panel_site_logs_settings', {id: siteId}) }}" class="log-settings">
+          <input type="hidden" name="_token" value="{{ csrf_token('resource') }}">
+          <input type="hidden" name="file" value="{{ file }}">
+
+          <label class="field">
+            <span class="label">Как часто ротировать</span>
+            <select class="select" name="log_rotate">
+              <option value="hourly" {{ rotate == 'hourly' ? 'selected' }}>Каждый час</option>
+              <option value="daily" {{ rotate == 'daily' ? 'selected' }}>Раз в сутки</option>
+              <option value="weekly" {{ rotate == 'weekly' ? 'selected' }}>Раз в неделю</option>
+            </select>
+            <span class="hint">По времени; при превышении предела файл ротируется раньше.</span>
+          </label>
+
+          <label class="field">
+            <span class="label">Сколько файлов хранить</span>
+            <input class="input input--num" type="number" name="log_keep" min="0" max="30" step="1" value="{{ keep }}" required>
+            <span class="hint">0 — хранить только текущий файл. Сжатые архивы считаются здесь же.</span>
+          </label>
+
+          <label class="field">
+            <span class="label">Предел размера файла, МБ</span>
+            <input class="input input--num" type="number" name="log_max_mb" min="0" max="10240" step="10" value="{{ maxMb }}" required>
+            <span class="hint">0 — без предела. Проверяется раз в минуту, поэтому даже флуд не раздует лог намного выше лимита.</span>
+          </label>
+
+          <div class="log-settings__actions">
+            <button class="btn btn--primary" type="submit">Сохранить</button>
+            <span class="hint">Журналы сайта лежат в <code>/var/log/base200/sites/{{ site.name|default('') }}/</code> и не пересекаются с общими логами nginx.</span>
+          </div>
+        </form>
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">{{ file == 'error' ? 'Error' : 'Access' }}-лог</h2><span class="card__sub">новые строки внизу</span></div>
+    <div class="card__body card__body--flush">
+      {% if lines is not empty %}
+        <pre class="log-view">{% for line in lines %}{{ line }}
+{% endfor %}</pre>
+      {% else %}
+        <div class="empty">Файл пуст или ещё не создан. Зайдите на сайт и обновите страницу.</div>
+      {% endif %}
+    </div>
+  </div>
+  <div class="hint">Файлы журналов: <code>{{ path|default('/var/log/base200/sites/' ~ site.name|default('')) }}</code>. В панели видны последние 300 строк; ротацию выполняет панель.</div>
+{% endblock %}
