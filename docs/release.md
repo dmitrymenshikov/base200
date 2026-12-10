@@ -26,7 +26,8 @@
 - `docs/cli.md` — если изменились команды или флаги;
 - `docs/webui.md`, `docs/features.md` — если изменилась панель;
 - миграции ядра (`internal/store/schema_vN.sql` + `schemaVersion`) или панели (`web/migrations/Version*.php`) — если изменилась схема;
-- `README.md` — текущая версия и строка статуса спринта.
+- `README.md` — текущая версия, команды установки и обновления;
+- `CHANGELOG.md` — изменения и миграции этой версии;
 
 ## 0. Гейты: готовность к релизу
 
@@ -129,9 +130,20 @@ curl -fsSL http://base200-mirror2:8099/current/SHA256SUMS.sig -o /tmp/SHA256SUMS
 curl -fsSL http://base200-mirror2:8099/current/base200-web-amd64.tar.gz -o /tmp/web.tgz && tar -tzf /tmp/web.tgz | head
 ```
 
-## 6. GitHub Release (по желанию вместе с зеркалом)
+## 6. GitHub Release
 
-Прикрепите к тегу `v${VER}` те же файлы: 6 бинарников, 2 веб-архива, `install.sh`, `VERSION`, `SHA256SUMS`, `SHA256SUMS.sig`. CI прикладывает их автоматически, если в Secrets задан `UPDATE_SIGNING_KEY` (PEM приватного ключа).
+Исходники — `github.com/dmitrymenshikov/base200`. К тегу `v${VER}` прикрепляются те же файлы, что и на зеркало: 6 бинарников, 2 веб-архива, `install.sh`, `VERSION`, `SHA256SUMS`, `SHA256SUMS.sig`. CI делает это автоматически, если в Secrets задан `UPDATE_SIGNING_KEY` (PEM приватного ключа).
+
+Так GitHub Release работает как https-зеркало: `releases/latest/download/<asset>` отдаёт любой ассет по имени (302 на хост ассетов), `releases/download/v${VER}/<asset>` фиксирует версию. Поэтому отдельного установщика не нужно, и первичная установка не клонирует репозиторий:
+
+```bash
+curl -fsSL https://github.com/dmitrymenshikov/base200/releases/latest/download/install.sh \
+  | sudo env BASE200_MIRROR=https://github.com/dmitrymenshikov/base200/releases/latest/download bash
+```
+
+`BASE200_MIRROR` обязателен: в `curl | bash` у скрипта нет `SCRIPT_DIR`, и без переменной установщик пошёл бы на дефолтный `base200.ru`. Установщик записывает этот адрес в `updates_mirror`, так что `base200 update` продолжает работать с GitHub; откат на старую версию идёт по адресу с тегом (`--mirror .../releases/download/v<OLD>`), потому что `latest` отдаёт только последнюю. Проверка после публикации — `base200 update --check` против того же адреса.
+
+Ветка `main` и тег должны совпадать по версии: CI отклоняет релиз, если `VERSION` не равен тегу без `v`.
 
 ## 7. Приёмка: чистая установка и обновление
 
@@ -159,7 +171,7 @@ orb delete base200-clean
 
 - [ ] Свежая проверка: `curl -fsSL https://base200.ru/current/VERSION` (или mirror2) возвращает новую версию; `SHA256SUMS.sig` скачивается, бинарники и веб-архив доступны для обеих архитектур.
 - [ ] GitHub Release: к тегу прикреплены все 11 файлов (6 бинарников, 2 веб-архива, `install.sh`, `VERSION`, `SHA256SUMS`, `SHA256SUMS.sig`), описание ссылается на `CHANGELOG.md`.
-- [ ] Обновить README: снять пометку «пока ничего не опубликовано», если релиз впервые вышел на `base200.ru`; актуализировать версию и статус.
+- [ ] README и `CHANGELOG.md` соответствуют релизу: версия, команды установки и обновления работают с опубликованными артефактами.
 - [ ] Проверить, что предыдущая версия лежит в `releases/v<OLD>`, и отметить веху/спринт закрытой в `docs/TZ.md` (§8.3).
 - [ ] Сохранить лог сборки/подписи и артефакты для расследования инцидентов.
 

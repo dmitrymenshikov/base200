@@ -5,14 +5,14 @@
 ## Где искать истину
 
 - `docs/TZ.md` — ТЗ и спринты; `docs/openapi.yaml` — контракт API; `docs/cli.md`, `docs/webui.md`, `docs/release.md`, `docs/adr/*`.
-- README обновляется после каждого спринта: меняя команды/установку, обнови и его таблицу статуса.
+- README публичный и минимальный: меняя команды или установку, обнови его и `docs/development.md`; дев-детали (OrbStack, dev-зеркало) в README не возвращаем.
 - Документация отстаёт от кода (например, `docs/webui.md` пишет SQLite v10, а `internal/store/store.go` — `schemaVersion = 19`): при расхождении доверяй исполняемому коду.
 - `.DS_Store`, `app-example/` — неотслеживаемый мусор; `base200/` — статичный лендинг `base200.ru` (пока вне git), `compare/` — макет сравнения. Рабочее приложение — `web/`, а не `app-example/`.
 
 ## Хост vs ВМ (главная ловушка)
 
 - На macOS-хосте нет Go и PHP: сборка, тесты, Composer и установка идут внутри OrbStack-ВМ Ubuntu 24.04 с именем `base200-*`; `export GOTOOLCHAIN=local`.
-- Нет `Makefile`, CI и конфигов линтера/форматтера. Проверка вручную (README, §9):
+- Нет `Makefile`, CI и конфигов линтера/форматтера. Проверка вручную (`docs/development.md`):
 
   ```bash
   rsync -az --exclude .git ./ root@base200-dev@orb:/opt/base200/

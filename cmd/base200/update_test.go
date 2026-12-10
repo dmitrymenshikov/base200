@@ -656,6 +656,26 @@ func TestUninstallCancelledKeepsEverything(t *testing.T) {
 	}
 }
 
+func TestUninstallUserLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		username   string
+		systemUser string
+		want       string
+	}{
+		{"panel login is the system login", "alice", "alice", "alice"},
+		{"legacy prefixed account", "alice", "", "b2u-alice"},
+		{"service accounts stay", "root", "root", ""},
+		{"invalid login is skipped", "alice", "Alice Smith", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := uninstallUserLogin(tc.username, tc.systemUser); got != tc.want {
+				t.Fatalf("uninstallUserLogin(%q, %q) = %q, want %q", tc.username, tc.systemUser, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestOutputFormatValidated(t *testing.T) {
 	old := outputFormat
 	defer func() { outputFormat = old }()

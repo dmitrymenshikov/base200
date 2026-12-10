@@ -58,8 +58,20 @@ var (
 	}
 	uninstallNginxSiteGlob = "/etc/nginx/conf.d/base200-*.conf"
 	uninstallFPMPoolGlob   = "/etc/php/*/fpm/pool.d/base200-*.conf"
-	uninstallUserDataPaths = []string{"/var/www/users"}
-	uninstallUserdel       = "/usr/sbin/userdel"
+	// systemd units and logrotate configs are owned by the installer, not by the
+	// data directories above: without them a removed panel left dead units and a
+	// logrotate job pointing at deleted logs.
+	uninstallUnitPaths = []string{
+		"/etc/systemd/system/base200d.service",
+		"/etc/systemd/system/base200helper.service",
+		"/etc/systemd/system/base200-logrotate-sites.service",
+		"/etc/systemd/system/base200-logrotate-sites.timer",
+		"/etc/systemd/system/timers.target.wants/base200-logrotate-sites.timer",
+	}
+	uninstallLogrotatePaths    = []string{"/etc/logrotate.d/base200", "/etc/logrotate.d/base200-usage"}
+	uninstallLogrotateSiteGlob = "/etc/logrotate.d/base200-site-*"
+	uninstallUserDataPaths     = []string{"/var/www/users"}
+	uninstallUserdel           = "/usr/sbin/userdel"
 )
 
 const uninstallWarning = `ВНИМАНИЕ: Base200 будет удалён полностью и безвозвратно.
@@ -384,10 +396,13 @@ func uninstallCmd() *cobra.Command {
 			for _, unit := range []string{"nginx", "php8.4-fpm", "php8.3-fpm"} {
 				_ = exec.Command(uninstallSystemctl, "reload", unit).Run()
 			}
+			// The unit files are gone now; without this systemd keeps reporting
+			// removed services as "not-found" until the next boot.
+			_ = exec.Command(uninstallSystemctl, "daemon-reload").Run()
 			for _, name := range []string{"base200d", "base200helper"} {
 				_ = os.Remove(filepath.Join(cliServiceBinDir, name))
 			}
-			_ = os.Remove(cliServiceBinDir)
+			_ = os.RemoveAll(cliServiceBinDir)
 			// Clean up names from installations made before the single-entry-point change.
 			for _, name := range []string{"base200", "base200ctl", "base200d", "base200helper"} {
 				_ = os.Remove(filepath.Join(cliUserBinDir, name))
@@ -428,7 +443,9 @@ func uninstallCmd() *cobra.Command {
 func uninstallManagedPaths() []string {
 	paths := []string{uninstallWebRoot, uninstallWebParent}
 	paths = append(paths, uninstallNginxConfigs...)
-	for _, pattern := range []string{uninstallNginxSiteGlob, uninstallFPMPoolGlob} {
+	paths = append(paths, uninstallUnitPaths...)
+	paths = append(paths, uninstallLogrotatePaths...)
+	for _, pattern := range []string{uninstallNginxSiteGlob, uninstallFPMPoolGlob, uninstallLogrotateSiteGlob} {
 		matches, err := filepath.Glob(pattern)
 		if err == nil {
 			paths = append(paths, matches...)
@@ -458,27 +475,36 @@ func uninstallCollectData() (siteRoots []string, systemUsers []string) {
 	users, err := client.ListUsers()
 	if err == nil {
 		for _, user := range users {
-			name := user.SystemUser
-			if name == "" {
-				name = "b2u-" + user.Username
-			}
-			if !strings.HasPrefix(name, "b2u-") || name == "b2u-" {
-				continue
-			}
-			clean := true
-			for _, r := range name {
-				if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
-					clean = false
-					break
-				}
-			}
-			if clean {
+			if name := uninstallUserLogin(user.Username, user.SystemUser); name != "" {
 				systemUsers = append(systemUsers, name)
 			}
 		}
 	}
 
 	return siteRoots, systemUsers
+}
+
+// uninstallUserLogin resolves the UNIX account owned by a panel account.
+// Since S14 the system login is the panel login itself (no prefix); older
+// installations used b2u-<username>. Anything that is not a plain login is
+// skipped, and so are the accounts Base200 itself runs as: a leftover admin
+// account keeps the login taken, and the next install then fails with
+// "UNIX user admin already exists".
+func uninstallUserLogin(username, systemUser string) string {
+	name := strings.TrimSpace(systemUser)
+	if name == "" {
+		name = "b2u-" + username
+	}
+	for _, r := range name {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			return ""
+		}
+	}
+	switch name {
+	case "", "root", "base200", "www-data", "sftpusers":
+		return ""
+	}
+	return name
 }
 
 func userCmd() *cobra.Command {

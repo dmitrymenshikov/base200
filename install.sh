@@ -1292,7 +1292,10 @@ fi
 # Development path: sources next to install.sh, dependencies built locally.
 if [[ $web_ready -eq 0 && -f "${SCRIPT_DIR}/web/composer.json" ]]; then
   cp -a "${SCRIPT_DIR}/web/." "$WEB_ROOT/"
-  if ! command -v composer >/dev/null 2>&1; then
+  # `command -v composer` is useless here: composer() above is a spinner wrapper,
+  # so the check always succeeds and the download is skipped, leaving the web
+  # build to fail with "No such file or directory".
+  if [[ ! -x /usr/local/bin/composer ]]; then
     say "устанавливаем Composer для сборки веб-панели"
     curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar -o /usr/local/bin/composer || \
       die "не удалось скачать Composer"
