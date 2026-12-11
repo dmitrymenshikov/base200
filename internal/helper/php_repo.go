@@ -23,7 +23,7 @@ func ensurePHPRepository() error {
 		return nil
 	}
 
-	if err := runFixed("/usr/bin/apt-get", "install", "-y", "-qq",
+	if err := runApt("install", "-y", "-qq",
 		"-o", "DPkg::Lock::Timeout=180",
 		"ca-certificates", "curl", "gnupg"); err != nil {
 		return fmt.Errorf("prepare repository packages: %w", err)
@@ -64,7 +64,7 @@ func ensurePHPRepository() error {
 		}
 	}
 
-	if err := runFixed("/usr/bin/apt-get", "update", "-qq",
+	if err := runApt("update", "-qq",
 		"-o", "DPkg::Lock::Timeout=180"); err != nil {
 		return fmt.Errorf("apt-get update: %w", err)
 	}
@@ -74,18 +74,28 @@ func ensurePHPRepository() error {
 // aptUpdate is used before retrying an install: a transient repository failure
 // must not degrade the requested PHP version to the distribution default.
 func aptUpdate() error {
-	return runFixed("/usr/bin/apt-get", "update", "-qq",
+	return runApt("update", "-qq",
 		"-o", "DPkg::Lock::Timeout=180")
 }
 
 func runFixed(name string, args ...string) error {
-	out, err := exec.Command(name, args...).CombinedOutput()
+	return runCmd(exec.Command(name, args...), name+" "+strings.Join(args, " "))
+}
+
+// runApt runs apt-get through aptGetCmd, so every package operation inherits
+// the sandbox override (see apt.go).
+func runApt(args ...string) error {
+	return runCmd(aptGetCmd(args...), "apt-get "+strings.Join(args, " "))
+}
+
+func runCmd(cmd *exec.Cmd, label string) error {
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if len(msg) > 1500 {
 			msg = msg[len(msg)-1500:]
 		}
-		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, msg)
+		return fmt.Errorf("%s: %w: %s", label, err, msg)
 	}
 	return nil
 }

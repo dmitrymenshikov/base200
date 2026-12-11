@@ -3,7 +3,6 @@ package helper
 import (
 	"fmt"
 	"os"
-	"os/exec"
 
 	"github.com/dmitrymenshikov/base200/internal/tools"
 )
@@ -32,7 +31,7 @@ func toolPackages(key, action string) (string, error) {
 	}
 	args := []string{action, "-y", "-o", "DPkg::Lock::Timeout=180"}
 	args = append(args, def.Packages...)
-	out, err := exec.Command("/usr/bin/apt-get", args...).CombinedOutput()
+	out, err := aptGetCmd(args...).CombinedOutput()
 	if err != nil {
 		msg := string(out)
 		if len(msg) > 2000 {
