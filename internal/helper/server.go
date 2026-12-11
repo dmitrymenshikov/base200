@@ -830,7 +830,7 @@ func (s *Server) execute(req Request) Response {
 		// Repository mirrors intermittently fail. Retry a few times; already
 		// downloaded .deb files are reused by apt.
 		for attempt := 1; attempt <= 3; attempt++ {
-			out, err = aptGetCmd(args...).CombinedOutput()
+			out, err = aptCombinedOutput(args...)
 			if err == nil {
 				break
 			}
@@ -1018,13 +1018,13 @@ func (s *Server) execute(req Request) Response {
 		var out []byte
 		var err error
 		for attempt := 1; attempt <= 3; attempt++ {
-			out, err = aptGetCmd(args...).CombinedOutput()
+			out, err = aptCombinedOutput(args...)
 			if err == nil {
 				break
 			}
 			if attempt < 3 {
 				time.Sleep(10 * time.Second)
-				_, _ = aptGetCmd("update").CombinedOutput()
+				_, _ = aptCombinedOutput("update")
 			}
 		}
 		if err != nil {

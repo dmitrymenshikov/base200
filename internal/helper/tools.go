@@ -31,7 +31,7 @@ func toolPackages(key, action string) (string, error) {
 	}
 	args := []string{action, "-y", "-o", "DPkg::Lock::Timeout=180"}
 	args = append(args, def.Packages...)
-	out, err := aptGetCmd(args...).CombinedOutput()
+	out, err := aptCombinedOutput(args...)
 	if err != nil {
 		msg := string(out)
 		if len(msg) > 2000 {

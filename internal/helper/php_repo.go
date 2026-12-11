@@ -82,14 +82,19 @@ func runFixed(name string, args ...string) error {
 	return runCmd(exec.Command(name, args...), name+" "+strings.Join(args, " "))
 }
 
-// runApt runs apt-get through aptGetCmd, so every package operation inherits
-// the sandbox override (see apt.go).
+// runApt runs apt-get through aptCombinedOutput, so every package operation gets
+// a clean root context (see apt.go).
 func runApt(args ...string) error {
-	return runCmd(aptGetCmd(args...), "apt-get "+strings.Join(args, " "))
+	out, err := aptCombinedOutput(args...)
+	return runOutput("apt-get "+strings.Join(args, " "), out, err)
 }
 
 func runCmd(cmd *exec.Cmd, label string) error {
 	out, err := cmd.CombinedOutput()
+	return runOutput(label, out, err)
+}
+
+func runOutput(label string, out []byte, err error) error {
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if len(msg) > 1500 {

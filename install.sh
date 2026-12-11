@@ -1408,6 +1408,8 @@ pm.max_children = 5
 pm.process_idle_timeout = 10s
 chdir = /usr/share/base200/web
 clear_env = no
+php_admin_flag[log_errors] = on
+php_admin_value[error_log] = /var/log/base200/panel-php-error.log
 EOF
   for pair in "APP_ENV:prod" "APP_DEBUG:0" "PANEL_HOST:${PANEL_DOMAIN}" "PANEL_HOST_REGEX:${PANEL_REGEX}" \
               "DEFAULT_URI:http://${PANEL_IP}:${PANEL_PORT}" "CORE_API_SOCKET:/run/base200/api.sock" \
@@ -1420,6 +1422,18 @@ EOF
   # The pool config embeds APP_SECRET in plaintext env[] entries.
   chown root:base200 /etc/php/${PANEL_PHP}/fpm/pool.d/base200-panel.conf
   chmod 0640 /etc/php/${PANEL_PHP}/fpm/pool.d/base200-panel.conf
+
+  # php-fpm ships with ProtectSystem=full: /usr is read-only for it, while the panel
+  # writes its cache and logs to ${WEB_ROOT}/var. Without this exception every
+  # request dies with "Unable to write in the cache directory" and no log line is
+  # produced anywhere, which is undebuggable from the outside.
+  install -d -o root -g root -m 0755 /etc/systemd/system/php${PANEL_PHP}-fpm.service.d
+  cat >/etc/systemd/system/php${PANEL_PHP}-fpm.service.d/base200-panel.conf <<EOF
+[Service]
+ReadWritePaths=${WEB_ROOT}/var
+EOF
+  chmod 0644 /etc/systemd/system/php${PANEL_PHP}-fpm.service.d/base200-panel.conf
+  systemctl daemon-reload
 
   # Only the tools selected during setup get public locations. The fragment
   # lives outside conf.d (which nginx includes at the http level) and is pulled
@@ -1591,22 +1605,41 @@ if ((${#DATABASES[@]} || ${#CACHE_SERVICES[@]})); then
   service_installed() {
     base200 service list 2>/dev/null | awk -v n="$1" '$1 == n { print $3; found = 1 } END { if (!found) print "false" }'
   }
+  declare -A SERVICE_JOB=()
   for svc in "${DATABASES[@]}" "${CACHE_SERVICES[@]}"; do
     if [[ "$(service_installed "$svc")" == "true" ]]; then
       ok "${svc}: уже установлен"
     else
       say "ставим ${svc} (через очередь заданий)"
-      base200 service install "$svc" >/dev/null 2>&1 || warn "не удалось поставить задание установки ${svc}"
+      job_out="$(base200 service install "$svc" 2>&1)" || true
+      job_id="$(printf '%s' "$job_out" | sed -n 's/.*job #\([0-9][0-9]*\).*/\1/p' | head -n1)"
+      [[ -n "$job_id" ]] || die "не удалось поставить задание установки ${svc}: ${job_out}"
+      SERVICE_JOB["$svc"]="$job_id"
     fi
   done
   for svc in "${DATABASES[@]}" "${CACHE_SERVICES[@]}"; do
     state='false'
+    failure=''
     for _ in $(seq 1 300); do
       state="$(service_installed "$svc")"
       [[ "$state" == "true" ]] && break
+      job_id="${SERVICE_JOB[$svc]:-}"
+      # A failed job never flips the package flag: without this check the
+      # installer waited out the whole timeout and then reported success while
+      # the service was not installed at all.
+      if [[ -n "$job_id" ]] && base200 job status "$job_id" 2>/dev/null | head -n1 | grep -q 'failed'; then
+        failure="$(base200 job status "$job_id" 2>/dev/null | sed -n 's/^  error:    //p' | head -c 600)"
+        break
+      fi
       sleep 1
     done
-    if [[ "$state" == "true" ]]; then ok "${svc}: установлен"; else warn "${svc}: не установился — проверьте 'base200 service list'"; fi
+    if [[ "$state" == "true" ]]; then
+      ok "${svc}: установлен"
+    elif [[ -n "$failure" ]]; then
+      die "${svc}: задание установки #${job_id} упало — ${failure}"
+    else
+      die "${svc}: не установился за 300 с — смотрите 'base200 service list' и 'base200 job list'"
+    fi
   done
 fi
 
