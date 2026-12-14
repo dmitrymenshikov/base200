@@ -9,15 +9,19 @@ import (
 )
 
 // Panel vhost files. The panel is a system site that does not live in the
-// sites table, so its config has three owners by design: install.sh writes the
-// HTTP listener and the shared server body, the core adds the ACME listener
-// before asking certbot for the certificate, and the TLS listener appears only
-// once that certificate exists (nginx refuses to start on a missing file).
+// sites table: install.sh writes a plain-HTTP bootstrap listener and the shared
+// server body, and the core replaces that listener with a TLS one as soon as it
+// has a certificate (its own self-signed, or certbot's for the panel domain).
+// The panel never gets a second port — it answers only on its own port.
 const (
 	PanelConfigPath     = "/etc/nginx/conf.d/base200-panel.conf"
 	PanelACMEConfigPath = "/etc/nginx/conf.d/base200-panel-acme.conf"
-	PanelTLSConfigPath  = "/etc/nginx/conf.d/base200-panel-tls.conf"
 	PanelServerInclude  = "/etc/nginx/base200-panel-server.inc"
+
+	// PanelLegacyTLSConfigPath published the panel on :443 in an earlier
+	// build; the file is removed so an old install does not keep a panel
+	// listener on the standard HTTPS port.
+	PanelLegacyTLSConfigPath = "/etc/nginx/conf.d/base200-panel-tls.conf"
 )
 
 var (
@@ -58,27 +62,46 @@ server {
     listen [::]:80;
     server_name %s;
     location ^~ /.well-known/acme-challenge/ { root %s; }
-    location / { return 301 http://%s:%s$request_uri; }
+    location / { return 301 https://%s:%s$request_uri; }
 }
 `, domain, paths.AcmeWebroot, domain, panelPort)
 }
 
-// PanelTLSVhost serves the panel over TLS. serverNames is the whole
-// `server_name` line: a certbot certificate covers the panel domain, while the
-// self-signed one also carries the IP addresses so https://<ip>/ answers
-// without any DNS name. OCSP stapling is left out on purpose — the self-signed
-// certificate has no OCSP responder and nginx would only log warnings.
-func PanelTLSVhost(serverNames []string, certPath, keyPath string) string {
+// PanelVhost renders the panel listener on its own port. With a certificate it
+// speaks TLS only — no extra port is opened for the panel, and the ACME one is
+// not a panel listener — so an operator gets https://<address>:<port>/ with a
+// browser warning for the self-signed certificate. Without a certificate the
+// bootstrap listener from install.sh stays on plain HTTP: nginx refuses to
+// start on a missing ssl_certificate file.
+//
+// serverNames is the whole `server_name` line: a certbot certificate covers the
+// panel domain, while the self-signed one also carries the IP addresses so the
+// panel answers by IP without any DNS name. OCSP stapling is left out on
+// purpose — the self-signed certificate has no OCSP responder and nginx would
+// only log warnings.
+func PanelVhost(port string, serverNames []string, certPath, keyPath string) string {
+	names := strings.Join(serverNames, " ")
+	if certPath == "" || keyPath == "" {
+		return fmt.Sprintf(`# Managed by Base200. Do not edit by hand.
+
+server {
+    listen %s;
+    server_name %s;
+    include %s;
+}
+`, port, names, PanelServerInclude)
+	}
+
 	return fmt.Sprintf(`# Managed by Base200. Do not edit by hand.
 
 server {
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
+    listen %s ssl http2;
+    listen [::]:%s ssl http2;
     server_name %s;
     ssl_certificate %s;
     ssl_certificate_key %s;
     ssl_protocols TLSv1.2 TLSv1.3;
     include %s;
 }
-`, strings.Join(serverNames, " "), certPath, keyPath, PanelServerInclude)
+`, port, port, names, certPath, keyPath, PanelServerInclude)
 }

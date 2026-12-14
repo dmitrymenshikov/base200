@@ -25,7 +25,7 @@ No paid control panel, no external licence server, no hidden dependencies. It in
 
 ## Operating Context
 
-Ubuntu 24+ only; current version `0.1.0-dev`; installer `curl -fsSL https://base200.ru/install.sh | sudo bash`; admin panel on port 8080; core state in SQLite; root helper for privileged operations. The product is explicitly in development and must not be presented as production-ready.
+Ubuntu 24+ only; current version `0.1.0-dev`; installer `curl -fsSL https://base200.ru/install.sh | sudo bash`; admin panel on port 8888 over https with a self-signed certificate; core state in SQLite; root helper for privileged operations. The product is explicitly in development and must not be presented as production-ready.
 
 ## Capabilities and Constraints
 

@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -26,30 +27,34 @@ var (
 	panelSelfSignedKeyPath  = "/var/lib/base200/tls/panel.key"
 )
 
-// EnsurePanelTLS publishes the panel TLS listener. A certbot certificate for
-// the panel domain wins when it exists; otherwise a self-signed certificate
-// keeps the panel reachable over https://<ip>/ — the browser warns about an
-// untrusted issuer, but the login never travels in clear text and no DNS name
-// is required.
+// EnsurePanelTLS makes the panel answer over TLS on its own port, and only on
+// that port: a certbot certificate for the panel domain wins when it exists,
+// otherwise a self-signed one keeps https://<address>:<port>/ working (the
+// browser warns about the untrusted issuer, but the login never travels in
+// clear text and no DNS name is required).
 func (s *Server) EnsurePanelTLS() error {
 	port, domain, err := s.panelListener()
 	if err != nil {
 		return err
 	}
-	if port == "443" {
-		// The panel already owns :443 with a plain listener; an ssl block for
-		// the same port and name cannot coexist with it.
-		return nil
+	// The shared server body is written by install.sh; without it the rendered
+	// vhost would not pass nginx -t on an install that predates the split.
+	if exists, _, err := s.helper.ReadFile(sites.PanelServerInclude); err != nil || !exists {
+		return fmt.Errorf("%s is missing: re-run the installer", sites.PanelServerInclude)
 	}
+	// An earlier build published the panel on :443; that listener must go, the
+	// panel belongs on its own port only.
+	if err := s.removeVhost(sites.PanelLegacyTLSConfigPath); err != nil {
+		return err
+	}
+	certPath, keyPath := "", ""
 	if cert := s.panelCertificate(); cert != nil {
-		return s.writeVhost(sites.PanelTLSConfigPath, sites.PanelTLSVhost([]string{domain}, cert.CertPath, cert.KeyPath))
-	}
-	certPath, keyPath, err := ensureSelfSignedPanelCert(domain)
-	if err != nil {
+		certPath, keyPath = cert.CertPath, cert.KeyPath
+	} else if certPath, keyPath, err = ensureSelfSignedPanelCert(domain); err != nil {
 		return err
 	}
 
-	return s.writeVhost(sites.PanelTLSConfigPath, sites.PanelTLSVhost(panelServerNames(domain), certPath, keyPath))
+	return s.writeVhost(sites.PanelConfigPath, sites.PanelVhost(port, panelServerNames(domain), certPath, keyPath))
 }
 
 // panelCertificateSiteID marks the certificates table rows that belong to the
@@ -77,16 +82,25 @@ func (s *Server) panelCertificate() *store.Certificate {
 // panelServerNames lists everything the self-signed certificate has to cover:
 // the panel hostname, the machine hostname and the addresses the panel may be
 // reached on.
+// The panel domain comes first: the vhost is the source of that name, and
+// keeping it in front makes the next PanelListener() read the same value back.
 func panelServerNames(domain string) []string {
-	names := []string{"localhost"}
-	if hostname, err := os.Hostname(); err == nil && hostname != "" {
-		names = append(names, hostname)
+	names := make([]string, 0, 8)
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		names = append(names, name)
 	}
-	if domain != "" {
-		names = append(names, domain)
+	add(domain)
+	if hostname, err := os.Hostname(); err == nil {
+		add(hostname)
 	}
+	add("localhost")
 	for _, ip := range panelIPs() {
-		names = append(names, ip.String())
+		add(ip.String())
 	}
 
 	return names

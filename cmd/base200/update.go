@@ -7,6 +7,7 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -539,8 +540,11 @@ func detectPanelPort() string {
 			return string(match[1])
 		}
 	}
-	return "8080"
+	return defaultPanelPort
 }
+
+// defaultPanelPort is what install.sh uses when BASE200_PANEL_PORT is not set.
+const defaultPanelPort = "8888"
 
 func defaultRun(name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -549,7 +553,13 @@ func defaultRun(name string, args ...string) ([]byte, error) {
 }
 
 func defaultHTTPGet(target string) (int, error) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	// The probe talks to 127.0.0.1 on the panel port and the panel's
+	// certificate is usually self-signed, so verification would only turn a
+	// healthy panel into a failed health check.
+	client := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+	}
 	resp, err := client.Get(target)
 	if err != nil {
 		return 0, err
@@ -1206,8 +1216,15 @@ func (e *updateEnv) healthCheck() error {
 	if lastErr != nil {
 		return fmt.Errorf("health check failed: %w", lastErr)
 	}
-	target := "http://127.0.0.1:" + e.panelPort + "/login"
+	// The panel answers over TLS on its own port once a certificate exists, and
+	// over plain HTTP before that (bootstrap listener from install.sh).
+	targets := []string{
+		"https://127.0.0.1:" + e.panelPort + "/login",
+		"http://127.0.0.1:" + e.panelPort + "/login",
+	}
+	target := targets[0]
 	for attempt := 0; attempt < 5; attempt++ {
+		target = targets[attempt%len(targets)]
 		code, err := e.httpGet(target)
 		if err == nil && code >= 200 && code < 400 {
 			e.logf("health check passed: status + GET %s (%d)", target, code)

@@ -90,7 +90,7 @@
 ### FR-1. Установка одной командой
 - FR-1.1 `curl -fsSL https://base200.ru/install.sh | bash` на чистой Ubuntu 24+ ставит ядро (CLI, daemon, root-хелпер, API). Путь зафиксирован: `base200.ru/install.sh`.
 - FR-1.1a **Веб-панель ставится по умолчанию.** `curl -fsSL https://base200.ru/install.sh | bash` ставит ядро и системный сайт админки. Опций установки/доустановки веба (`--with-web`, `web install`) не существует по дизайну.
-- FR-1.1b **Установка от root одной командой.** `sudo` не требуется, если сессия уже root; достаточно `curl ... | bash`. В конце установки в терминал выводятся URL панели `http://<IP>:<PORT>/` (порт `8080` по умолчанию, `BASE200_PANEL_PORT`), логин `admin` и сгенерированный пароль (дублируется в `/root/.base200-admin-password`). Панель доступна по IP до настройки DNS для `panel.domain`.
+- FR-1.1b **Установка от root одной командой.** `sudo` не требуется, если сессия уже root; достаточно `curl ... | bash`. В конце установки в терминал выводятся URL панели `https://<IP>:<PORT>/` (порт `8888` по умолчанию, `BASE200_PANEL_PORT`, самоподписанный сертификат), логин `admin` и сгенерированный пароль (дублируется в `/root/.base200-admin-password`). Панель доступна по IP до настройки DNS для `panel.domain`.
 - FR-1.2 Установщик проверяет ОС/версию/архитектуру, скачивает подписанный релиз, проверяет контрольную сумму/подпись.
 - FR-1.3 Установщик создаёт пользователя и группы от которых работает daemon, каталоги `/etc/base200`, `/var/lib/base200`, `/var/log/base200`.
 - FR-1.4 Регистрирует и запускает systemd-юнит `base200d.service`.
@@ -771,7 +771,7 @@ orb delete base200-e2e                    # обязательная уборк�
 **Статус:** выполнено. Версия `VERSION = 0.1.0`, тег `v0.1.0`.
 **Цель:** выпустить стабильную версию.
 **Scope (выполнено):**
-- Security-ревью и fail-fast установщик: критичные apt/systemctl/Composer/миграции/restart с `|| die`, whitelist `BASE200_*`, слияние `config.toml` с backup, `trap` INT/TERM/EXIT, пароль админа только в файл, `ADMIN_READY`, сокеты удаляются после остановки демонов, fail2ban по `/var/log/base200/base200-daemon.log`, `process_control_timeout` для всех установленных PHP, `php${PANEL_PHP}-pgsql`, безопасная распаковка веба, chmod `.env.local` после `chmod -R`, FPM-пул `0640 root:base200`, PMA blowfish `0640 root:www-data`, честный статус ufw, `--mirror` валидация, `BASE200_PANEL_IP`, URL с портом 8080, systemd-tmpfiles и hardening helper'а.
+- Security-ревью и fail-fast установщик: критичные apt/systemctl/Composer/миграции/restart с `|| die`, whitelist `BASE200_*`, слияние `config.toml` с backup, `trap` INT/TERM/EXIT, пароль админа только в файл, `ADMIN_READY`, сокеты удаляются после остановки демонов, fail2ban по `/var/log/base200/base200-daemon.log`, `process_control_timeout` для всех установленных PHP, `php${PANEL_PHP}-pgsql`, безопасная распаковка веба, chmod `.env.local` после `chmod -R`, FPM-пул `0640 root:base200`, PMA blowfish `0640 root:www-data`, честный статус ufw, `--mirror` валидация, `BASE200_PANEL_IP`, URL с портом панели, systemd-tmpfiles и hardening helper'а.
 - Проверка безопасного применения ufw (установлен, но не включён), fail2ban по реальным JSON-строкам лога, cron-изоляции.
 - Проверка удалённого API: TLS, токены, rate limit, CORS, IP-allowlist, отказ без токена.
 - Integration/e2e: `scripts/smoke.sh` — чистая установка, обновление `vPrev → vNext` и откат на клоне `base200-clean`; dev-зеркало `base200-mirror2:8099`.

@@ -37,7 +37,7 @@ CEnJsl1l0E2COO745Msrr44l01ovKpnLRrqMFl0CN2nio8Yziau4kre5niFZxwl3
 Ria7ftmRWkTCxrgVVgIhl1cCAwEAAQ==
 -----END PUBLIC KEY-----'
 INSECURE_NO_SIGNATURE="${BASE200_INSECURE_NO_SIGNATURE:-}"
-PANEL_PORT="${BASE200_PANEL_PORT:-8080}"
+PANEL_PORT="${BASE200_PANEL_PORT:-8888}"
 # HTTP-01 webroot: certbot пишет сюда challenge-файлы, nginx отдаёт их от имени
 # www-data. Значение обязано совпадать с internal/paths.AcmeWebroot — расхождение
 # ловит тест internal/paths (каталог в /var/lib/base200 отдавал бы 403).
@@ -159,10 +159,13 @@ while [[ $# -gt 0 ]]; do
   -h, --help    Показать эту справку.
 
 Веб-панель ставится по умолчанию как защищённый системный сайт на порту
-BASE200_PANEL_PORT (8080), адрес из BASE200_PANEL_IP или первого IP хоста.
-В пользовательском варианте порт выбирается отдельным шагом: 8080, 80, 8000
-или любой номер вручную. Порт 22 (SSH), порт включённого удалённого API и
-порты выбранных сервисов считаются занятыми — такой выбор прерывает установку.
+BASE200_PANEL_PORT (8888), адрес из BASE200_PANEL_IP или первого IP хоста.
+После запуска ядра панель отвечает на этом порту только по https с
+самоподписанным сертификатом (браузер предупредит), отдельный порт 443 она не
+занимает. В пользовательском варианте порт выбирается отдельным шагом: 8888,
+80, 8000 или любой номер вручную. Порт 22 (SSH), порт включённого удалённого
+API и порты выбранных сервисов считаются занятыми — такой выбор прерывает
+установку.
 
 Без TTY вариант берётся из BASE200_PROFILE (standard|custom), а конкретные
 компоненты — из BASE200_PHP_VERSIONS, BASE200_DATABASES, BASE200_CACHE,
@@ -544,7 +547,7 @@ ask_text() {
 
 ask_panel_port() {
   local -a options=(
-    '8080|8080|порт по умолчанию (рекомендуется)'
+    '8888|8888|порт по умолчанию (рекомендуется)'
     '80|80|обычный HTTP — порт должен быть свободен'
     '8000|8000|альтернативный порт'
     'other|Другой|ввести номер порта вручную'
@@ -552,7 +555,7 @@ ask_panel_port() {
   # Keep an explicit BASE200_PANEL_PORT selectable instead of silently
   # replacing it with the built-in default.
   case "$PANEL_PORT" in
-    8080|80|8000) ;;
+    8888|80|8000) ;;
     *) options=("${PANEL_PORT}|${PANEL_PORT}|значение BASE200_PANEL_PORT" "${options[@]}") ;;
   esac
   ask_choice "На каком порту открывать веб-панель?" "$PANEL_PORT" "${options[@]}"
@@ -1378,7 +1381,7 @@ APP_ENV=prod
 APP_SECRET=${APP_SECRET}
 PANEL_HOST=${PANEL_DOMAIN}
 PANEL_HOST_REGEX=${PANEL_REGEX}
-DEFAULT_URI=http://${PANEL_IP}:${PANEL_PORT}
+DEFAULT_URI=https://${PANEL_IP}:${PANEL_PORT}
 CORE_API_SOCKET=/run/base200/api.sock
 PANEL_DATABASE_URL=sqlite:////var/lib/base200/panel.db
 PANEL_SESSION_DSN=sqlite:/var/lib/base200/panel.db
@@ -1534,7 +1537,7 @@ server {
 EOF
 
   # certbot приходит на :80, поэтому домен панели должен отвечать там, даже
-  # когда сама панель живёт на 8080. При PANEL_PORT=80 блок не нужен.
+  # когда сама панель живёт на своём порту. При PANEL_PORT=80 блок не нужен.
   rm -f /etc/nginx/conf.d/base200-panel-acme.conf
   if [[ "${PANEL_PORT}" != "80" ]]; then
     cat >/etc/nginx/conf.d/base200-panel-acme.conf <<EOF
@@ -1543,7 +1546,7 @@ server {
     listen [::]:80;
     server_name ${PANEL_DOMAIN};
     location ^~ /.well-known/acme-challenge/ { root ${ACME_WEBROOT}; }
-    location / { return 301 http://${PANEL_DOMAIN}:${PANEL_PORT}\$request_uri; }
+    location / { return 301 https://${PANEL_DOMAIN}:${PANEL_PORT}\$request_uri; }
 }
 EOF
   fi
@@ -1706,7 +1709,8 @@ if [[ $SCREEN -eq 1 ]]; then
   CONTENT=()
   if [[ $ADMIN_READY -eq 1 ]]; then
     CONTENT+=("${C_BOLD}${C_BLUE}Доступ к панели${C_RESET}" '')
-    CONTENT+=("  ${C_DIM}URL:      ${C_CYAN}http://${PANEL_IP}:${PANEL_PORT}/${C_RESET}")
+    CONTENT+=("  ${C_DIM}URL:      ${C_CYAN}https://${PANEL_IP}:${PANEL_PORT}/${C_RESET}")
+    CONTENT+=("  ${C_DIM}Сертификат: ${C_RESET}самоподписанный, браузер предупредит")
     CONTENT+=("  ${C_DIM}Логин:    ${C_GREEN}admin${C_RESET}")
     if [[ -n "$ADMIN_PASS" ]]; then
       CONTENT+=("  ${C_DIM}Пароль:   ${C_YELLOW}${ADMIN_PASS}${C_RESET}")
@@ -1727,7 +1731,8 @@ else
   say "Удаление: base200 uninstall --yes"
   if [[ $ADMIN_READY -eq 1 ]]; then
     printf '\n%b%s%b\n' "$C_BOLD$C_BLUE" "Доступ к панели" "$C_RESET"
-    printf '  %sURL:      %bhttp://%s:%s/%b\n' "$C_DIM" "$C_CYAN" "$PANEL_IP" "$PANEL_PORT" "$C_RESET"
+    printf '  %sURL:      %bhttps://%s:%s/%b\n' "$C_DIM" "$C_CYAN" "$PANEL_IP" "$PANEL_PORT" "$C_RESET"
+    printf '  %sСертификат: %s\n' "$C_DIM" "самоподписанный, браузер предупредит"
     printf '  %sЛогин:    %badmin%b\n' "$C_DIM" "$C_GREEN" "$C_RESET"
     if [[ -n "$ADMIN_PASS" ]]; then
       printf '  %sПароль:   %b%s%b\n' "$C_DIM" "$C_YELLOW" "$ADMIN_PASS" "$C_RESET"

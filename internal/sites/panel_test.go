@@ -24,7 +24,7 @@ func TestPanelACMEVhostServesChallenge(t *testing.T) {
 		"listen 80;",
 		"server_name panel.example.com;",
 		"root " + paths.AcmeWebroot + ";",
-		"return 301 http://panel.example.com:8081$request_uri;",
+		"return 301 https://panel.example.com:8081$request_uri;",
 	} {
 		if !strings.Contains(vhost, want) {
 			t.Errorf("acme vhost missing %q:\n%s", want, vhost)
@@ -33,11 +33,11 @@ func TestPanelACMEVhostServesChallenge(t *testing.T) {
 }
 
 func TestPanelTLSVhost(t *testing.T) {
-	vhost := PanelTLSVhost([]string{"panel.example.com", "203.0.113.5"},
+	vhost := PanelVhost("8888", []string{"panel.example.com", "203.0.113.5"},
 		"/etc/letsencrypt/live/panel.example.com/fullchain.pem",
 		"/etc/letsencrypt/live/panel.example.com/privkey.pem")
 	for _, want := range []string{
-		"listen 443 ssl http2;",
+		"listen 8888 ssl http2;",
 		"server_name panel.example.com 203.0.113.5;",
 		"ssl_certificate /etc/letsencrypt/live/panel.example.com/fullchain.pem;",
 		"include " + PanelServerInclude + ";",
@@ -45,6 +45,10 @@ func TestPanelTLSVhost(t *testing.T) {
 		if !strings.Contains(vhost, want) {
 			t.Errorf("tls vhost missing %q:\n%s", want, vhost)
 		}
+	}
+	// The panel must not open a second (standard HTTPS) port.
+	if strings.Contains(vhost, "listen 443") {
+		t.Errorf("panel vhost must not listen on :443:\n%s", vhost)
 	}
 	// HSTS would force https on every port of the host, including the plain
 	// http panel port, so the panel must not send it.
