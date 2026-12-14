@@ -63,10 +63,12 @@ server {
 `, domain, paths.AcmeWebroot, domain, panelPort)
 }
 
-// PanelTLSVhost serves the panel over TLS with a certbot certificate. It
-// reuses the server body install.sh wrote for the HTTP listener, so the panel
-// keeps one set of PHP/error-page rules on both protocols.
-func PanelTLSVhost(domain, certPath, keyPath string) string {
+// PanelTLSVhost serves the panel over TLS. serverNames is the whole
+// `server_name` line: a certbot certificate covers the panel domain, while the
+// self-signed one also carries the IP addresses so https://<ip>/ answers
+// without any DNS name. OCSP stapling is left out on purpose — the self-signed
+// certificate has no OCSP responder and nginx would only log warnings.
+func PanelTLSVhost(serverNames []string, certPath, keyPath string) string {
 	return fmt.Sprintf(`# Managed by Base200. Do not edit by hand.
 
 server {
@@ -76,9 +78,7 @@ server {
     ssl_certificate %s;
     ssl_certificate_key %s;
     ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_stapling on;
-    ssl_stapling_verify on;
     include %s;
 }
-`, domain, certPath, keyPath, PanelServerInclude)
+`, strings.Join(serverNames, " "), certPath, keyPath, PanelServerInclude)
 }

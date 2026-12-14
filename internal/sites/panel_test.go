@@ -33,12 +33,12 @@ func TestPanelACMEVhostServesChallenge(t *testing.T) {
 }
 
 func TestPanelTLSVhost(t *testing.T) {
-	vhost := PanelTLSVhost("panel.example.com",
+	vhost := PanelTLSVhost([]string{"panel.example.com", "203.0.113.5"},
 		"/etc/letsencrypt/live/panel.example.com/fullchain.pem",
 		"/etc/letsencrypt/live/panel.example.com/privkey.pem")
 	for _, want := range []string{
 		"listen 443 ssl http2;",
-		"server_name panel.example.com;",
+		"server_name panel.example.com 203.0.113.5;",
 		"ssl_certificate /etc/letsencrypt/live/panel.example.com/fullchain.pem;",
 		"include " + PanelServerInclude + ";",
 	} {

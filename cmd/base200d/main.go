@@ -114,6 +114,13 @@ func main() {
 	start(func() { backups.Run(ctx, st, jm, log) })
 
 	srv := api.New(cfg, *path, st, hc, jm, log)
+	// The panel is served over TLS from the first start: a self-signed
+	// certificate for the addresses it answers on, replaced by the certbot
+	// certificate once the panel domain has one. A failure here must not stop
+	// the daemon — the panel still answers over plain HTTP in that case.
+	if err := srv.EnsurePanelTLS(); err != nil {
+		log.Warn("panel TLS listener is not published", "error", err)
+	}
 
 	mon := metrics.NewMonitor(
 		metrics.NewCollector(""),

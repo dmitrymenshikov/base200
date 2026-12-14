@@ -202,16 +202,11 @@ func (s *Server) installPanelCertificate(certPath, keyPath string) error {
 	if err := s.helper.WriteConfig(s.configPath, string(data), 0o640); err != nil {
 		return err
 	}
-	// The panel itself moves to HTTPS as well. The block points at the
-	// certbot paths, not at the copies above: nginx reads certificates in its
-	// root master process, and renewal rewrites the live directory in place
-	// while the daemon-readable copies would go stale.
-	_, domain, err := s.panelListener()
-	if err != nil {
-		return err
-	}
-
-	return s.writeVhost(sites.PanelTLSConfigPath, sites.PanelTLSVhost(domain, certPath, keyPath))
+	// The panel itself moves to HTTPS as well. EnsurePanelTLS prefers this
+	// certificate: its block points at the certbot paths, not at the copies
+	// above, because renewal rewrites the live directory in place and nginx
+	// reads certificates in its root master process.
+	return s.EnsurePanelTLS()
 }
 
 // writeVhost installs an nginx file the panel owns: write, test, roll back and
@@ -333,10 +328,10 @@ func (s *Server) revokeCertificate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	if cert.SiteID == 0 {
-		// The panel TLS block points at a certificate that no longer exists;
-		// leaving it in place would break the next nginx reload.
-		if err := s.removeVhost(sites.PanelTLSConfigPath); err != nil {
+	if cert.SiteID == panelCertificateSiteID {
+		// The revoked certificate is gone from disk, so the panel falls back to
+		// its self-signed listener instead of a broken 443 block.
+		if err := s.EnsurePanelTLS(); err != nil {
 			writeError(w, http.StatusBadGateway, "helper_error", err.Error())
 			return
 		}
