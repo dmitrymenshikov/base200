@@ -22,17 +22,33 @@ type Client struct {
 	Socket string
 }
 
-func (c *Client) httpClient() *http.Client {
+// Long-running operations answer only when the work is finished: certbot
+// issues a certificate in tens of seconds (a renewal of several domains takes
+// minutes) while the interactive deadline is five seconds. A short deadline
+// made `base200 ssl issue` report "core unavailable" after the daemon had
+// already issued the certificate.
+const slowTimeout = 10 * time.Minute
+
+func (c *Client) httpClient(timeout time.Duration) *http.Client {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", c.Socket)
 		},
 	}
-	return &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	return &http.Client{Transport: transport, Timeout: timeout}
 }
 
 func (c *Client) request(method, path string, body any) ([]byte, error) {
+	return c.requestWithTimeout(5*time.Second, method, path, body)
+}
+
+// slowRequest is request with the certbot-sized deadline.
+func (c *Client) slowRequest(method, path string, body any) ([]byte, error) {
+	return c.requestWithTimeout(slowTimeout, method, path, body)
+}
+
+func (c *Client) requestWithTimeout(timeout time.Duration, method, path string, body any) ([]byte, error) {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -46,7 +62,7 @@ func (c *Client) request(method, path string, body any) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.httpClient().Do(req)
+	resp, err := c.httpClient(timeout).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("ядро Base200 недоступно (сокет %s). Проверьте: systemctl status base200d", c.Socket)
 	}
@@ -340,7 +356,7 @@ func (c *Client) ListCertificates() ([]map[string]any, error) {
 
 // IssueCertificate requests a certbot certificate for a site (0 = panel).
 func (c *Client) IssueCertificate(req map[string]any) (map[string]any, error) {
-	data, err := c.request(http.MethodPost, "/api/v1/ssl/issue", req)
+	data, err := c.slowRequest(http.MethodPost, "/api/v1/ssl/issue", req)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +369,7 @@ func (c *Client) IssueCertificate(req map[string]any) (map[string]any, error) {
 
 // RenewCertificates runs certbot renew (optionally dry-run).
 func (c *Client) RenewCertificates(dryRun bool) (map[string]any, error) {
-	data, err := c.request(http.MethodPost, "/api/v1/ssl/renew", map[string]bool{"dry_run": dryRun})
+	data, err := c.slowRequest(http.MethodPost, "/api/v1/ssl/renew", map[string]bool{"dry_run": dryRun})
 	if err != nil {
 		return nil, err
 	}

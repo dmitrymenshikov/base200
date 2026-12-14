@@ -100,11 +100,20 @@ func (s *Server) issueCertificate(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "apply_failed", err.Error())
 			return
 		}
-	} else if err := s.ensurePanelACMEVhost(); err != nil {
+	} else {
+		// The panel domain is known to its vhost, not to the caller:
+		// `base200 ssl issue --site 0` should not require repeating it.
+		if len(req.Domains) == 0 {
+			if _, domain, err := s.panelListener(); err == nil {
+				req.Domains = []string{domain}
+			}
+		}
 		// The panel answers on its own port, so nothing serves the challenge
 		// on :80 until this block is written.
-		writeError(w, http.StatusBadGateway, "helper_error", err.Error())
-		return
+		if err := s.ensurePanelACMEVhost(); err != nil {
+			writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+			return
+		}
 	}
 	if len(req.Domains) == 0 {
 		writeError(w, http.StatusBadRequest, "bad_request", "at least one domain is required")
