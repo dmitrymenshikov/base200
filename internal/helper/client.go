@@ -283,6 +283,16 @@ func (c *Client) CertInfo(certPath string) (string, []byte, error) {
 	return resp.Data["output"], content, nil
 }
 
+// ReadCertFile reads a file from /etc/letsencrypt/live (the private key has no
+// certificate to parse, so CertInfo cannot be used for it).
+func (c *Client) ReadCertFile(certPath string) ([]byte, error) {
+	resp, err := c.Call(OpCertRead, map[string]string{"cert_path": certPath})
+	if err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(resp.Data["content_b64"])
+}
+
 // ServicePackages installs or removes a managed apt package.
 func (c *Client) ServicePackages(pkg, action string) (string, error) {
 	resp, err := c.CallLong(OpServicePackages, map[string]string{

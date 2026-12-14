@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/dmitrymenshikov/base200/internal/config"
+	"github.com/dmitrymenshikov/base200/internal/sites"
 )
 
 func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +93,18 @@ func (s *Server) issueCertificate(w http.ResponseWriter, r *http.Request) {
 		if len(req.Domains) == 0 {
 			req.Domains = append([]string{site.Domain}, site.Aliases...)
 		}
+		// The challenge location must be live before certbot asks for it:
+		// re-render the vhost now, otherwise the request is answered by the
+		// config written by an older version of the panel.
+		if err := s.applySite(r.Context(), site); err != nil {
+			writeError(w, http.StatusBadGateway, "apply_failed", err.Error())
+			return
+		}
+	} else if err := s.ensurePanelACMEVhost(); err != nil {
+		// The panel answers on its own port, so nothing serves the challenge
+		// on :80 until this block is written.
+		writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+		return
 	}
 	if len(req.Domains) == 0 {
 		writeError(w, http.StatusBadRequest, "bad_request", "at least one domain is required")
@@ -151,14 +165,22 @@ func (s *Server) installPanelCertificate(certPath, keyPath string) error {
 	if err != nil {
 		return err
 	}
-	_, keyData, err := s.helper.CertInfo(keyPath)
+	keyData, err := s.helper.ReadCertFile(keyPath)
 	if err != nil {
 		return err
 	}
-	if err := s.helper.WriteConfig("/var/lib/base200/tls/server.crt", string(certData), 0o600); err != nil {
+	// The daemon owns /var/lib/base200/tls (it generates the self-signed
+	// certificate there when the remote API starts), so the copies are written
+	// in-process: the helper would leave them root-owned and unreadable for
+	// base200d, and it cannot create the directory at all.
+	tlsDir := "/var/lib/base200/tls"
+	if err := os.MkdirAll(tlsDir, 0o700); err != nil {
 		return err
 	}
-	if err := s.helper.WriteConfig("/var/lib/base200/tls/server.key", string(keyData), 0o600); err != nil {
+	if err := os.WriteFile(tlsDir+"/server.crt", certData, 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(tlsDir+"/server.key", keyData, 0o600); err != nil {
 		return err
 	}
 	cfg := s.Config()
@@ -168,7 +190,98 @@ func (s *Server) installPanelCertificate(certPath, keyPath string) error {
 	if err != nil {
 		return err
 	}
-	return s.helper.WriteConfig(s.configPath, string(data), 0o640)
+	if err := s.helper.WriteConfig(s.configPath, string(data), 0o640); err != nil {
+		return err
+	}
+	// The panel itself moves to HTTPS as well. The block points at the
+	// certbot paths, not at the copies above: nginx reads certificates in its
+	// root master process, and renewal rewrites the live directory in place
+	// while the daemon-readable copies would go stale.
+	_, domain, err := s.panelListener()
+	if err != nil {
+		return err
+	}
+
+	return s.writeVhost(sites.PanelTLSConfigPath, sites.PanelTLSVhost(domain, certPath, keyPath))
+}
+
+// writeVhost installs an nginx file the panel owns: write, test, roll back and
+// reload. The test/rollback pair keeps one broken block from taking the panel
+// or a neighbouring site down.
+func (s *Server) writeVhost(path, vhost string) error {
+	existed, current, err := s.helper.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if existed && string(current) == vhost {
+		return nil
+	}
+	if err := s.helper.WriteConfig(path, vhost, 0o644); err != nil {
+		return err
+	}
+	valid, output, err := s.helper.NginxTest()
+	if err == nil && valid {
+		return s.helper.NginxReload()
+	}
+	if existed {
+		_ = s.helper.WriteConfig(path, string(current), 0o644)
+	} else {
+		_ = s.helper.RemovePath(path, false)
+	}
+	if err != nil {
+		return err
+	}
+
+	return fmt.Errorf("nginx test failed: %s", strings.TrimSpace(output))
+}
+
+// removeVhost drops an nginx file the panel owns and reloads nginx. A missing
+// file is not an error: the block is optional by design.
+func (s *Server) removeVhost(path string) error {
+	existed, _, err := s.helper.ReadFile(path)
+	if err != nil || !existed {
+		return err
+	}
+	if err := s.helper.RemovePath(path, false); err != nil {
+		return err
+	}
+	if valid, output, err := s.helper.NginxTest(); err != nil || !valid {
+		return fmt.Errorf("nginx test failed: %s", strings.TrimSpace(output))
+	}
+
+	return s.helper.NginxReload()
+}
+
+// panelListener reports the port and hostname of the panel vhost written by
+// install.sh. Reading them back keeps one source of truth: the installer falls
+// back to panel.<hostname> when panel.domain is empty.
+func (s *Server) panelListener() (string, string, error) {
+	_, content, err := s.helper.ReadFile(sites.PanelConfigPath)
+	if err != nil {
+		return "", "", fmt.Errorf("read panel vhost: %w", err)
+	}
+	port, domain := sites.PanelListener(string(content))
+	if port == "" || domain == "" {
+		return "", "", fmt.Errorf("panel vhost %s has no listen port or server_name", sites.PanelConfigPath)
+	}
+
+	return port, domain, nil
+}
+
+// ensurePanelACMEVhost publishes the HTTP-01 challenge location for the panel
+// domain: the panel answers on its own port, so without this block certbot has
+// nothing to talk to on :80.
+func (s *Server) ensurePanelACMEVhost() error {
+	port, domain, err := s.panelListener()
+	if err != nil {
+		return err
+	}
+	if port == "80" {
+		// The panel already owns :80; its own vhost serves the challenge.
+		return s.removeVhost(sites.PanelACMEConfigPath)
+	}
+
+	return s.writeVhost(sites.PanelACMEConfigPath, sites.PanelACMEVhost(domain, port))
 }
 
 func (s *Server) renewCertificates(w http.ResponseWriter, r *http.Request) {
@@ -210,6 +323,14 @@ func (s *Server) revokeCertificate(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.RevokeCertificate(r.Context(), cert.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
+	}
+	if cert.SiteID == 0 {
+		// The panel TLS block points at a certificate that no longer exists;
+		// leaving it in place would break the next nginx reload.
+		if err := s.removeVhost(sites.PanelTLSConfigPath); err != nil {
+			writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+			return
+		}
 	}
 	s.audit(r, "ssl.revoke", fmt.Sprintf("cert:%d", cert.ID), nil)
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": cert.ID})

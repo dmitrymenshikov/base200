@@ -38,6 +38,10 @@ Ria7ftmRWkTCxrgVVgIhl1cCAwEAAQ==
 -----END PUBLIC KEY-----'
 INSECURE_NO_SIGNATURE="${BASE200_INSECURE_NO_SIGNATURE:-}"
 PANEL_PORT="${BASE200_PANEL_PORT:-8080}"
+# HTTP-01 webroot: certbot пишет сюда challenge-файлы, nginx отдаёт их от имени
+# www-data. Значение обязано совпадать с internal/paths.AcmeWebroot — расхождение
+# ловит тест internal/paths (каталог в /var/lib/base200 отдавал бы 403).
+ACME_WEBROOT="/var/www/base200-acme"
 PANEL_IP="${BASE200_PANEL_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 [[ -n "$PANEL_IP" ]] || PANEL_IP="127.0.0.1"
 # Cleanup state is global so EXIT/INT/TERM can always undo it.
@@ -973,7 +977,8 @@ if has "${EXTRAS[*]}" certbot; then
   fi
   ok "Let’s Encrypt (certbot) доступен"
 fi
-install -d -o base200 -g base200 -m 0755 /var/lib/base200/acme
+# Webroot для HTTP-01 создаёт сам root-хелпер перед вызовом certbot
+# (internal/paths.AcmeWebroot): один владелец пути вместо дубля в установщике.
 install -d -o base200 -g base200 -m 0750 /var/lib/base200/backups
 # Новые архивы — обычный tar.gz. zstd нужен только для восстановления старых
 # архивов .tar.zst, оставшихся от предыдущих версий.
@@ -1484,14 +1489,18 @@ EOF
 EOF
   fi
 
-  cat >/etc/nginx/conf.d/base200-panel.conf <<EOF
-server {
-    listen ${PANEL_PORT};
-    server_name ${PANEL_DOMAIN} _;
+  # Тело панельного vhost общее для HTTP-порта и для 443: сертификат панели
+  # выпускает certbot, а TLS-блок дописывает ядро (sites.PanelTLSVhost), когда
+  # сертификат уже лежит на диске — nginx не стартует с отсутствующим файлом.
+  cat >/etc/nginx/base200-panel-server.inc <<EOF
     root ${WEB_ROOT}/public;
     index index.php;
     access_log /var/log/nginx/base200-panel.access.log;
     error_log /var/log/nginx/base200-panel.error.log;
+
+    # HTTP-01: challenge для домена панели отдаётся с того порта, который
+    # слушает панель (плюс отдельный блок на :80, если порт другой).
+    location ^~ /.well-known/acme-challenge/ { root ${ACME_WEBROOT}; }
 
     # PHP-FPM down or restarting: nginx still answers with a readable page
     # instead of its built-in 502 (the static file works without PHP).
@@ -1514,8 +1523,30 @@ server {
         internal;
     }
     location ~ \.php\$ { return 404; }
+EOF
+
+  cat >/etc/nginx/conf.d/base200-panel.conf <<EOF
+server {
+    listen ${PANEL_PORT};
+    server_name ${PANEL_DOMAIN} _;
+    include /etc/nginx/base200-panel-server.inc;
 }
 EOF
+
+  # certbot приходит на :80, поэтому домен панели должен отвечать там, даже
+  # когда сама панель живёт на 8080. При PANEL_PORT=80 блок не нужен.
+  rm -f /etc/nginx/conf.d/base200-panel-acme.conf
+  if [[ "${PANEL_PORT}" != "80" ]]; then
+    cat >/etc/nginx/conf.d/base200-panel-acme.conf <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${PANEL_DOMAIN};
+    location ^~ /.well-known/acme-challenge/ { root ${ACME_WEBROOT}; }
+    location / { return 301 http://${PANEL_DOMAIN}:${PANEL_PORT}\$request_uri; }
+}
+EOF
+  fi
 
   chown -R base200:base200 "$WEB_ROOT" || die "chown $WEB_ROOT failed"
   chmod -R a+rX "$WEB_ROOT" || die "chmod $WEB_ROOT failed"

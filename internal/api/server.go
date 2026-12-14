@@ -53,6 +53,7 @@ type Helper interface {
 	ServiceUnit(unit, action string) (string, error)
 	Certbot(action, domains string, dryRun bool, certPath string) (string, error)
 	CertInfo(certPath string) (string, []byte, error)
+	ReadCertFile(certPath string) ([]byte, error)
 	WriteBasicAuthFile(path, user, password string) error
 	Fail2banBanned() (string, error)
 	UFW(action string, port int) (string, error)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dmitrymenshikov/base200/internal/paths"
 	"github.com/dmitrymenshikov/base200/internal/store"
 )
 
@@ -122,6 +123,14 @@ func TestRenderAddsLogsToLegacyPreset(t *testing.T) {
 	// The ACME root must not be mistaken for the content root.
 	if !strings.Contains(config, "    root /var/www/demo/public;") {
 		t.Errorf("content root lost:\n%s", config)
+	}
+	// Presets seeded before the webroot moved still carry the old path, which
+	// the nginx worker cannot traverse; Render has to rewrite it.
+	if strings.Contains(config, "/var/lib/base200/acme") {
+		t.Errorf("legacy acme webroot survived:\n%s", config)
+	}
+	if !strings.Contains(config, "root "+paths.AcmeWebroot+";") {
+		t.Errorf("challenges not served from %s:\n%s", paths.AcmeWebroot, config)
 	}
 }
 
@@ -249,8 +258,11 @@ func TestRenderHTTPSSettings(t *testing.T) {
 	}
 	for _, want := range []string{
 		"listen 443 ssl http2;",
-		"return 301 https://$host$request_uri;",
-		"return 301 http://www.demo.example.com$request_uri;",
+		// A server-level `return` runs before location matching and would
+		// swallow /.well-known/acme-challenge/, so the redirect lives in a
+		// location of its own.
+		"location / { return 301 https://$host$request_uri; }",
+		"location / { return 301 http://www.demo.example.com$request_uri; }",
 		"location ^~ /.well-known/acme-challenge/",
 		"location ^~ /old { return 301 /new; }",
 	} {

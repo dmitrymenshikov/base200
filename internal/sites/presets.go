@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"fmt"
 
+	"github.com/dmitrymenshikov/base200/internal/paths"
 	"github.com/dmitrymenshikov/base200/internal/store"
 )
 
@@ -52,8 +53,8 @@ server {
     listen 80;
     listen [::]:80;
     server_name {{.Domain}}{{range .Aliases}} {{.}}{{end}};
-    location ^~ /.well-known/acme-challenge/ { root /var/lib/base200/acme; }
-{{if .HTTPSRedirect}}    return 301 https://$host$request_uri;
+    location ^~ /.well-known/acme-challenge/ { root %[1]s; }
+{{if .HTTPSRedirect}}    location / { return 301 https://$host$request_uri; }
 {{end}}}
 
 server {
@@ -67,13 +68,13 @@ server {
     ssl_stapling_verify on;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Content-Type-Options nosniff always;
-%s{{else}}
+%[2]s{{else}}
 server {
     listen 80;
     listen [::]:80;
     server_name {{.Domain}}{{range .Aliases}} {{.}}{{end}};
-    location ^~ /.well-known/acme-challenge/ { root /var/lib/base200/acme; }
-%s{{end}}`, body, body)
+    location ^~ /.well-known/acme-challenge/ { root %[1]s; }
+%[2]s{{end}}`, paths.AcmeWebroot, body)
 }
 
 // DefaultIndexPHP is the start page written into a new site's document root

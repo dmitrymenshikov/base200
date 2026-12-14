@@ -24,6 +24,8 @@ import (
 
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
+
+	"github.com/dmitrymenshikov/base200/internal/paths"
 )
 
 // Server is the root-privileged helper.
@@ -1080,10 +1082,10 @@ func (s *Server) execute(req Request) Response {
 			if len(domains) == 0 {
 				return Response{OK: false, Error: "no domains requested"}
 			}
-			if err := os.MkdirAll("/var/lib/base200/acme", 0o755); err != nil {
+			if err := ensureAcmeWebroot(); err != nil {
 				return Response{OK: false, Error: err.Error()}
 			}
-			args = []string{"certonly", "--webroot", "-w", "/var/lib/base200/acme",
+			args = []string{"certonly", "--webroot", "-w", paths.AcmeWebroot,
 				"--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--expand"}
 			if req.Params["dry_run"] == "1" {
 				args = append(args, "--dry-run")
@@ -1133,6 +1135,23 @@ func (s *Server) execute(req Request) Response {
 		}
 		return Response{OK: true, Data: map[string]string{
 			"output":      string(out),
+			"content_b64": base64.StdEncoding.EncodeToString(content),
+		}}
+	case OpCertRead:
+		// The private key is not a certificate: openssl x509 cannot read it,
+		// so the panel gets the raw file under the same path validation.
+		path := req.Params["cert_path"]
+		if err := ValidateCertPath(path); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		if len(content) > 1<<20 {
+			return Response{OK: false, Error: "certificate file too large"}
+		}
+		return Response{OK: true, Data: map[string]string{
 			"content_b64": base64.StdEncoding.EncodeToString(content),
 		}}
 	case OpBasicAuthFile:
@@ -1355,4 +1374,15 @@ func (s *Server) execute(req Request) Response {
 	default:
 		return Response{OK: false, Error: "unknown operation"}
 	}
+}
+
+// ensureAcmeWebroot keeps the HTTP-01 webroot writable for certbot (root) and
+// readable for the nginx worker (www-data). The directory must stay outside
+// /var/lib/base200, which is 0750 base200:base200: a challenge file placed
+// there is unreachable for www-data and nginx answers 403.
+func ensureAcmeWebroot() error {
+	if err := os.MkdirAll(paths.AcmeWebroot, 0o755); err != nil {
+		return err
+	}
+	return os.Chmod(paths.AcmeWebroot, 0o755)
 }

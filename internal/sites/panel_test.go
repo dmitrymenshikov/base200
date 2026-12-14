@@ -1,0 +1,54 @@
+package sites
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/dmitrymenshikov/base200/internal/paths"
+)
+
+func TestPanelListener(t *testing.T) {
+	config := "server {\n    listen 8081;\n    server_name panel.example.com _;\n" +
+		"    include /etc/nginx/base200-panel-server.inc;\n}\n"
+	port, domain := PanelListener(config)
+	if port != "8081" || domain != "panel.example.com" {
+		t.Fatalf("listener = %q/%q", port, domain)
+	}
+}
+
+// The panel certificate can only be issued if the challenge is answered on the
+// standard port, which the panel itself does not listen on.
+func TestPanelACMEVhostServesChallenge(t *testing.T) {
+	vhost := PanelACMEVhost("panel.example.com", "8081")
+	for _, want := range []string{
+		"listen 80;",
+		"server_name panel.example.com;",
+		"root " + paths.AcmeWebroot + ";",
+		"return 301 http://panel.example.com:8081$request_uri;",
+	} {
+		if !strings.Contains(vhost, want) {
+			t.Errorf("acme vhost missing %q:\n%s", want, vhost)
+		}
+	}
+}
+
+func TestPanelTLSVhost(t *testing.T) {
+	vhost := PanelTLSVhost("panel.example.com",
+		"/etc/letsencrypt/live/panel.example.com/fullchain.pem",
+		"/etc/letsencrypt/live/panel.example.com/privkey.pem")
+	for _, want := range []string{
+		"listen 443 ssl http2;",
+		"server_name panel.example.com;",
+		"ssl_certificate /etc/letsencrypt/live/panel.example.com/fullchain.pem;",
+		"include " + PanelServerInclude + ";",
+	} {
+		if !strings.Contains(vhost, want) {
+			t.Errorf("tls vhost missing %q:\n%s", want, vhost)
+		}
+	}
+	// HSTS would force https on every port of the host, including the plain
+	// http panel port, so the panel must not send it.
+	if strings.Contains(vhost, "Strict-Transport-Security") {
+		t.Errorf("panel tls vhost must not send HSTS:\n%s", vhost)
+	}
+}

@@ -186,7 +186,7 @@
 
 **Решение:** ACME-движок — **проверенный системный `certbot`** (не собственный ACME-клиент). Base200 управляет конфигурацией nginx, а certbot выпускает и продлевает сертификаты.
 
-- FR-11.1 Установка certbot через apt; для подтверждения используется **HTTP-01 + webroot** (`/var/lib/base200/acme/`), а не плагин, переписывающий наши vhost-шаблоны. В каждый vhost добавляется snippet `/.well-known/acme-challenge/`.
+- FR-11.1 Установка certbot через apt; для подтверждения используется **HTTP-01 + webroot** (`/var/www/base200-acme/`), а не плагин, переписывающий наши vhost-шаблоны. В каждый vhost добавляется snippet `/.well-known/acme-challenge/`.
 - FR-11.2 Выпуск сертификата на сайт: `base200 ssl issue <site> -d example.com [-d www.example.com]`; список доменов, срок действия и статус — в API/Web UI.
 - FR-11.3 Автопродление: штатный `certbot.timer` systemd + deploy-hook, который вызывает `base200 ssl deploy-hook` (или `POST /api/v1/system/ssl/renewed`) → обновление путей сертификатов, `nginx -t`, reload nginx. Периодический `certbot renew --dry-run` для проверки.
 - FR-11.4 Отзыв сертификата (`ssl revoke`) и корректная уборка ссылок в конфигах сайта.
@@ -547,7 +547,7 @@ restore-defaults: создаёт/сбрасывает системные пре�
 **Выпуск сертификата:**
 ```
 POST /sites/{id}/ssl/issue → daemon добавляет ACME-snippet в vhost → nginx -t + reload →
-certbot certonly --webroot -w /var/lib/base200/acme -d ... →
+certbot certonly --webroot -w /var/www/base200-acme -d ... →
 daemon сохраняет пути сертификата, включает http2/HSTS/301 → nginx -t + reload
 certbot.timer → renew → deploy-hook → POST /system/ssl/renewed → обновление путей + reload nginx
 ```
@@ -709,7 +709,7 @@ orb delete base200-e2e                    # обязательная уборк�
 #### Sprint 8 — SSL/HTTPS на certbot
 **Цель:** рабочие сертификаты с авто-продлением без собственного ACME-клиента.
 **Scope:**
-- Установка certbot, HTTP-01 webroot `/var/lib/base200/acme/`, ACME-snippet во все vhosts.
+- Установка certbot, HTTP-01 webroot `/var/www/base200-acme/`, ACME-snippet во все vhosts.
 - Issue/renew/revoke через API/CLI; сохранение `Certificate` (домены, срок, статус).
 - `certbot.timer` + deploy-hook → `POST /system/ssl/renewed` → обновление путей и reload nginx; `renew --dry-run`.
 - HTTPS-профиль: HTTP/2, HSTS, 301 http→https, OCSP stapling, безопасные заголовки; сертификат для домена панели.

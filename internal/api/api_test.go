@@ -132,6 +132,7 @@ func (f *fakeHelper) Certbot(string, string, bool, string) (string, error) {
 func (f *fakeHelper) CertInfo(string) (string, []byte, error) {
 	return "notAfter=Nov 23 12:00:00 2027 GMT\nissuer=CN = Fake\n", []byte("cert"), f.err
 }
+func (f *fakeHelper) ReadCertFile(string) ([]byte, error)             { return []byte("key"), f.err }
 func (f *fakeHelper) WriteBasicAuthFile(string, string, string) error { return f.err }
 func (f *fakeHelper) Fail2banBanned() (string, error) {
 	return " Currently banned: 1\n    Banned IP list: 1.2.3.4", f.err

@@ -9,8 +9,14 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/dmitrymenshikov/base200/internal/paths"
 	"github.com/dmitrymenshikov/base200/internal/store"
 )
+
+// legacyAcmeWebroot is the webroot shipped before paths.AcmeWebroot. System presets
+// are seeded into the database and never rewritten there, so an installed
+// panel still carries the old path inside its templates.
+const legacyAcmeWebroot = "/var/lib/base200/acme"
 
 var (
 	reName    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$`)
@@ -286,8 +292,12 @@ func canonicalSnippet(s *store.Site, https bool, certPath, keyPath string) strin
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "server {\n    listen 80;\n    server_name %s;\n", strings.Join(names, " "))
-	b.WriteString("    location ^~ /.well-known/acme-challenge/ { root /var/lib/base200/acme; }\n")
-	fmt.Fprintf(&b, "    return 301 http://%s$request_uri;\n}\n\n", canonical)
+	b.WriteString("    location ^~ /.well-known/acme-challenge/ { root " + paths.AcmeWebroot + "; }\n")
+	// The redirect belongs to `location /`, not to the server block: a
+	// server-level `return` is executed in the server rewrite phase, before
+	// nginx matches any location, so it would answer the challenge request
+	// with a redirect and the ACME snippet above would never be reached.
+	fmt.Fprintf(&b, "    location / { return 301 http://%s$request_uri; }\n}\n\n", canonical)
 	if https && certPath != "" && keyPath != "" {
 		fmt.Fprintf(&b, "server {\n    listen 443 ssl;\n    server_name %s;\n", strings.Join(names, " "))
 		fmt.Fprintf(&b, "    ssl_certificate %s;\n    ssl_certificate_key %s;\n", certPath, keyPath)
@@ -343,6 +353,14 @@ func withSiteLogs(cfg, name string) string {
 	return cfg
 }
 
+// withAcmeWebroot points presets that still carry the old webroot at the
+// current one. System presets live in the database and SeedPresets never
+// rewrites them, so an installed panel would otherwise keep serving challenges
+// from the unreachable directory until an operator re-creates the preset.
+func withAcmeWebroot(cfg string) string {
+	return strings.ReplaceAll(cfg, legacyAcmeWebroot, paths.AcmeWebroot)
+}
+
 // Render produces the final nginx configuration from a preset template.
 // Redirect rules are optional so existing callers keep working unchanged.
 func Render(tpl string, s *store.Site, fpm string, https bool, certPath, keyPath string, features map[string]map[string]string, redirects ...store.Redirect) (string, error) {
@@ -370,5 +388,5 @@ func Render(tpl string, s *store.Site, fpm string, https bool, certPath, keyPath
 		return "", fmt.Errorf("render preset template: %w", err)
 	}
 
-	return withSiteLogs(buf.String(), s.Name), nil
+	return withAcmeWebroot(withSiteLogs(buf.String(), s.Name)), nil
 }

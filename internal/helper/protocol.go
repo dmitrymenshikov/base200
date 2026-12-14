@@ -68,6 +68,7 @@ const (
 	// Certbot integration (Sprint 8).
 	OpCertbot  = "certbot"
 	OpCertInfo = "cert_info"
+	OpCertRead = "cert_read"
 
 	// Web features and security (Sprint 9).
 	OpBasicAuthFile  = "basic_auth_file"

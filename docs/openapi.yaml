@@ -1833,7 +1833,7 @@ paths:
       summary: Issue a certbot HTTP-01 certificate (admin)
       security: [{bearerAuth: []}]
       description: |
-        Uses webroot `/var/lib/base200/acme`. For sites the HTTPS nginx profile
+        Uses webroot `/var/www/base200-acme`. For sites the HTTPS nginx profile
         is rendered on apply; for the panel domain the certificate is copied
         into the daemon-readable TLS directory.
       requestBody:
