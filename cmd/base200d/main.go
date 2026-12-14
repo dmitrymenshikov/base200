@@ -118,8 +118,8 @@ func main() {
 	// certificate for the addresses it answers on, replaced by the certbot
 	// certificate once the panel domain has one. A failure here must not stop
 	// the daemon — the panel still answers over plain HTTP in that case.
-	if err := srv.EnsurePanelTLS(); err != nil {
-		log.Warn("panel TLS listener is not published", "error", err)
+	if err := srv.EnsurePanel(); err != nil {
+		log.Warn("panel listener is not published", "error", err)
 	}
 
 	mon := metrics.NewMonitor(

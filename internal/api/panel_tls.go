@@ -13,6 +13,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/dmitrymenshikov/base200/internal/sites"
@@ -27,16 +29,135 @@ var (
 	panelSelfSignedKeyPath  = "/var/lib/base200/tls/panel.key"
 )
 
-// EnsurePanelTLS makes the panel answer over TLS on its own port, and only on
-// that port: a certbot certificate for the panel domain wins when it exists,
-// otherwise a self-signed one keeps https://<address>:<port>/ working (the
-// browser warns about the untrusted issuer, but the login never travels in
-// clear text and no DNS name is required).
-func (s *Server) EnsurePanelTLS() error {
-	port, domain, err := s.panelListener()
+// panelPoolPaths lists the panel FPM pool files. It is a variable so tests can
+// point at a fixture instead of the real /etc/php tree.
+var panelPoolPaths = func() []string {
+	matches, err := filepath.Glob("/etc/php/*/fpm/pool.d/base200-panel.conf")
+	if err != nil {
+		return nil
+	}
+
+	return matches
+}
+
+// EnsurePanel makes every copy of the panel name agree with panel.domain and
+// publishes the panel listener over TLS on its own port.
+//
+// The name lives in three places: config.toml (edited by `base200 config set`),
+// the nginx vhost and the PANEL_HOST/DEFAULT_URI environment of the panel's FPM
+// pool (both written by the installer). Without this reconcile, changing
+// panel.domain only edits config.toml: nginx keeps answering the old name and
+// the panel answers 404 for the new one.
+func (s *Server) EnsurePanel() error {
+	exists, content, err := s.helper.ReadFile(sites.PanelConfigPath)
 	if err != nil {
 		return err
 	}
+	if !exists {
+		// No panel vhost on this machine: there is nothing to reconcile, and
+		// failing here would block unrelated config changes.
+		return nil
+	}
+	port, vhostName := sites.PanelListener(string(content))
+	if port == "" || vhostName == "" {
+		return fmt.Errorf("panel vhost %s has no listen port or server_name", sites.PanelConfigPath)
+	}
+	domain := strings.TrimSpace(s.Config().PanelDomain)
+	if domain == "" {
+		// No panel.domain configured: the installer fallback in the vhost
+		// (panel.<hostname>) is the only source of the name.
+		domain = vhostName
+	} else if err := sites.ValidateDomain(domain); err != nil {
+		return fmt.Errorf("panel.domain: %w", err)
+	}
+	if err := s.ensurePanelNaming(port, domain); err != nil {
+		return err
+	}
+	if err := s.ensurePanelTLSListener(port, domain); err != nil {
+		return err
+	}
+
+	return s.refreshPanelACMEVhost()
+}
+
+// ensurePanelNaming rewrites the panel name and URL in the FPM pool env. The
+// pool file also carries APP_SECRET, so only those three env lines are touched.
+func (s *Server) ensurePanelNaming(port, domain string) error {
+	reload := ""
+	for _, path := range panelPoolPaths() {
+		exists, current, err := s.helper.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		updated := panelPoolConfig(string(current), domain, port)
+		if updated == string(current) {
+			continue
+		}
+		if err := s.helper.WriteConfig(path, updated, 0o640); err != nil {
+			return err
+		}
+		if version := phpVersionFromPoolPath(path); version != "" {
+			reload = version
+		}
+	}
+	if reload == "" {
+		return nil
+	}
+
+	return s.reloadPHPFPM(context.Background(), reload)
+}
+
+// panelPoolConfig returns the pool file with the panel name and URL updated.
+func panelPoolConfig(content, domain, port string) string {
+	entries := []struct{ key, value string }{
+		{"PANEL_HOST", domain},
+		{"PANEL_HOST_REGEX", "^" + regexp.QuoteMeta(domain) + "$"},
+		{"DEFAULT_URI", "https://" + domain + ":" + port},
+	}
+	lines := strings.Split(content, "\n")
+	seen := map[string]bool{}
+	for i, line := range lines {
+		for _, entry := range entries {
+			if !strings.HasPrefix(strings.TrimSpace(line), "env["+entry.key+"] =") {
+				continue
+			}
+			lines[i] = fmt.Sprintf("env[%s] = \"%s\"", entry.key, entry.value)
+			seen[entry.key] = true
+		}
+	}
+	for _, entry := range entries {
+		if seen[entry.key] {
+			continue
+		}
+		// Pool files written by older installers may miss an entry entirely.
+		lines = append(lines, fmt.Sprintf("env[%s] = \"%s\"", entry.key, entry.value))
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// phpVersionFromPoolPath extracts "8.4" from
+// /etc/php/8.4/fpm/pool.d/base200-panel.conf.
+func phpVersionFromPoolPath(path string) string {
+	parts := strings.Split(filepath.Clean(path), "/")
+	for i, part := range parts {
+		if part == "php" && i+1 < len(parts) {
+			return parts[i+1]
+		}
+	}
+
+	return ""
+}
+
+// ensurePanelTLSListener makes the panel answer over TLS on its own port, and
+// only on that port: a certbot certificate for the panel domain wins when it
+// exists, otherwise a self-signed one keeps https://<address>:<port>/ working
+// (the browser warns about the untrusted issuer, but the login never travels in
+// clear text and no DNS name is required).
+func (s *Server) ensurePanelTLSListener(port, domain string) error {
 	// The shared server body is written by install.sh; without it the rendered
 	// vhost would not pass nginx -t on an install that predates the split.
 	if exists, _, err := s.helper.ReadFile(sites.PanelServerInclude); err != nil || !exists {
@@ -50,11 +171,25 @@ func (s *Server) EnsurePanelTLS() error {
 	certPath, keyPath := "", ""
 	if cert := s.panelCertificate(); cert != nil {
 		certPath, keyPath = cert.CertPath, cert.KeyPath
-	} else if certPath, keyPath, err = ensureSelfSignedPanelCert(domain); err != nil {
-		return err
+	} else {
+		var err error
+		if certPath, keyPath, err = ensureSelfSignedPanelCert(domain); err != nil {
+			return err
+		}
 	}
 
 	return s.writeVhost(sites.PanelConfigPath, sites.PanelVhost(port, panelServerNames(domain), certPath, keyPath))
+}
+
+// refreshPanelACMEVhost keeps the :80 challenge block on the current name. It
+// only updates a block that already exists: publishing one without asking for a
+// certificate would add a redirect that leads nowhere.
+func (s *Server) refreshPanelACMEVhost() error {
+	if exists, _, err := s.helper.ReadFile(sites.PanelACMEConfigPath); err != nil || !exists {
+		return err
+	}
+
+	return s.ensurePanelACMEVhost()
 }
 
 // panelCertificateSiteID marks the certificates table rows that belong to the
@@ -79,11 +214,10 @@ func (s *Server) panelCertificate() *store.Certificate {
 	return cert
 }
 
-// panelServerNames lists everything the self-signed certificate has to cover:
-// the panel hostname, the machine hostname and the addresses the panel may be
-// reached on.
-// The panel domain comes first: the vhost is the source of that name, and
-// keeping it in front makes the next PanelListener() read the same value back.
+// panelServerNames lists everything the panel answers on: the panel domain
+// first (the vhost is the source of that name, and keeping it in front makes
+// the next PanelListener() read the same value back), then the machine
+// hostname, localhost and every reachable address.
 func panelServerNames(domain string) []string {
 	names := make([]string, 0, 8)
 	seen := map[string]bool{}
@@ -142,7 +276,8 @@ func panelIPs() []net.IP {
 
 // ensureSelfSignedPanelCert reuses an existing certificate while it is still
 // valid for every name and has at least a week left, and regenerates it
-// otherwise (a new IP or hostname must not keep the old certificate alive).
+// otherwise (a new IP, hostname or panel domain must not keep the old
+// certificate alive).
 func ensureSelfSignedPanelCert(domain string) (string, string, error) {
 	names := panelServerNames(domain)
 	if certPEM, err := os.ReadFile(panelSelfSignedCertPath); err == nil {
@@ -208,9 +343,13 @@ func generateSelfSigned(names []string) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	commonName := "base200-panel"
+	if len(names) > 0 {
+		commonName = names[0]
+	}
 	tmpl := x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: names[0], Organization: []string{"Base200 panel"}},
+		Subject:               pkix.Name{CommonName: commonName, Organization: []string{"Base200 panel"}},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,

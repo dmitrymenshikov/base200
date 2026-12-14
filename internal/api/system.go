@@ -196,6 +196,15 @@ func (s *Server) patchConfig(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	s.audit(r, "system.config.update", "config:"+req.Key, map[string]string{"key": req.Key, "value": req.Value})
+	if req.Key == "panel.domain" {
+		// The name lives in the nginx vhost and the panel's FPM pool as well:
+		// apply it now, otherwise the panel answers 404 on the new host until
+		// the next restart.
+		if err := s.EnsurePanel(); err != nil {
+			writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+			return
+		}
+	}
 	if strings.HasPrefix(req.Key, "api.") {
 		w.Header().Set("X-Base200-Restart-Required", "true")
 	}

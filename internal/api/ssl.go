@@ -206,7 +206,7 @@ func (s *Server) installPanelCertificate(certPath, keyPath string) error {
 	// certificate: its block points at the certbot paths, not at the copies
 	// above, because renewal rewrites the live directory in place and nginx
 	// reads certificates in its root master process.
-	return s.EnsurePanelTLS()
+	return s.EnsurePanel()
 }
 
 // writeVhost installs an nginx file the panel owns: write, test, roll back and
@@ -331,7 +331,7 @@ func (s *Server) revokeCertificate(w http.ResponseWriter, r *http.Request) {
 	if cert.SiteID == panelCertificateSiteID {
 		// The revoked certificate is gone from disk, so the panel falls back to
 		// its self-signed listener instead of a broken 443 block.
-		if err := s.EnsurePanelTLS(); err != nil {
+		if err := s.EnsurePanel(); err != nil {
 			writeError(w, http.StatusBadGateway, "helper_error", err.Error())
 			return
 		}
