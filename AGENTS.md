@@ -42,6 +42,7 @@
 ## Эксплуатационные нюансы
 
 - Цвет отключается `NO_COLOR`; для скриптов `--output json|yaml`.
+- SSL/HTTP-01: webroot — `/var/www/base200-acme` (`internal/paths.AcmeWebroot`). Каталог обязан быть вне `/var/lib/base200` (`0750 base200:base200`, www-data не имеет права входа — любой challenge отвечает 403 при формально верном vhost). `return 301` в vhost допустим только внутри `location /`: server-level `return` выполняется в фазе server-rewrite до выбора location и съедает `/.well-known/acme-challenge/`. Домен панели выпускается тем же webroot: блок на :80 пишет ядро (`base200-panel-acme.conf`), 443-блок (`base200-panel-tls.conf`) появляется после выпуска.
 - Дефолт PHP 8.4; при `503` от `ppa:ondrej/php` установщик откатывается на 8.3. `process_control_timeout=10` в FPM и фоновый job `php.fpm.reload` защищают панель от 502 при применении сайта — не делай reload FPM внутри HTTP-запроса.
 - Зеркало `https://base200.ru`: `VERSION` без `v`, бинарники `<имя>-<arch>`, `base200-web-<arch>.tar.gz`, `SHA256SUMS`; отсутствие сумм/артефакта — предупреждение, не ошибка; GPG пока нет. Сборка релиза — строго по `docs/release.md` (`-ldflags -X internal/build.{Version,Commit,Date}`, `CGO_ENABLED=0`).
 - Неинтерактивная установка: `BASE200_PROFILE=standard|custom`, `BASE200_PHP_VERSIONS`, `BASE200_DATABASES`, `BASE200_CACHE`, `BASE200_TOOLS`, `BASE200_EXTRAS`, `BASE200_MIRROR` / `--mirror`; без TTY — `standard`.
