@@ -187,6 +187,101 @@
     </section>
 
     <section class="card detail-card">
+      <div class="card__head"><h2 class="card__title">Воркеры</h2><span class="card__sub">фоновые процессы сайта</span></div>
+      <div class="card__body">
+        <div class="hint">Воркер запускается от UNIX-пользователя владельца сайта в каталоге сайта и перезапускается при падении. Например: <code>php artisan queue:work</code> или <code>php bin/console messenger:consume async</code>. До 10 воркеров на сайт.</div>
+        {% if workers is not empty %}
+          {% for worker in workers %}
+            <div class="worker-item">
+              <div class="worker-item__head">
+                <span class="worker-item__name">{{ worker.name }}</span>
+                {% if worker.active %}
+                  <span class="bd bd--ok">активен</span>
+                {% elseif worker.status == 'failed' %}
+                  <span class="bd bd--dn">ошибка</span>
+                {% else %}
+                  <span class="bd bd--muted">остановлен</span>
+                {% endif %}
+              </div>
+              <code class="worker-item__command">{{ worker.command }}</code>
+              <div class="worker-item__actions">
+                {% if worker.active %}
+                  <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'restart'}) }}" data-submit-state>
+                    <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                    <button class="btn btn--sm btn--ghost" type="submit" data-submit-button>Перезапустить</button>
+                  </form>
+                  <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'stop'}) }}" data-submit-state>
+                    <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                    <button class="btn btn--sm btn--ghost" type="submit" data-submit-button>Остановить</button>
+                  </form>
+                {% else %}
+                  <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'start'}) }}" data-submit-state>
+                    <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                    <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Запустить</button>
+                  </form>
+                {% endif %}
+                <form class="inline-form" method="post" action="{{ path('panel_site_worker_delete', {id: siteId, worker: worker.id}) }}" data-submit-state>
+                  <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                  <button class="btn btn--sm btn--danger" type="submit" data-submit-button data-confirm="Удалить воркер «{{ worker.name }}»?">Удалить</button>
+                </form>
+              </div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="empty">Воркеров пока нет.</div>
+        {% endif %}
+        <form class="detail-form" method="post" action="{{ path('panel_site_worker_create', {id: siteId}) }}" data-submit-state>
+          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+          <div class="field">
+            <label class="label" for="worker-name">Имя воркера</label>
+            <input class="input" id="worker-name" name="name" pattern="[a-z0-9][a-z0-9-]{0,23}" placeholder="queue" required>
+          </div>
+          <div class="field">
+            <label class="label" for="worker-command">Команда</label>
+            <input class="input" id="worker-command" name="command" placeholder="php artisan queue:work --sleep=3 --tries=3" required>
+          </div>
+          <div class="card__actions">
+            <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Создать воркер</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="card detail-card">
+      <div class="card__head"><h2 class="card__title">Подключения</h2><span class="card__sub">Redis и RabbitMQ</span></div>
+      <div class="card__body">
+        {% if connections is not empty %}
+          {% for conn in connections %}
+            <div class="conn-item">
+              <div class="card__head"><h2 class="card__title">{{ conn.title|default(conn.service) }}</h2><span class="card__sub">{{ conn.service }}</span></div>
+              <div class="kv-row"><span class="u-muted">Адрес</span><code>{{ conn.host }}:{{ conn.port }}</code></div>
+              <div class="field">
+                <label class="label" for="conn-{{ conn.service }}-login">Логин</label>
+                <input class="input" id="conn-{{ conn.service }}-login" type="text" readonly value="{{ conn.username }}" autocomplete="off">
+              </div>
+              {% if conn.vhost|default('') is not empty %}
+                <div class="field">
+                  <label class="label" for="conn-{{ conn.service }}-vhost">Vhost</label>
+                  <input class="input" id="conn-{{ conn.service }}-vhost" type="text" readonly value="{{ conn.vhost }}" autocomplete="off">
+                </div>
+              {% endif %}
+              <div class="field">
+                <label class="label" for="conn-{{ conn.service }}-password">Пароль</label>
+                <div class="input-group">
+                  <input class="input" id="conn-{{ conn.service }}-password" type="password" readonly value="{{ conn.password }}" autocomplete="off"{% if not conn.has_auth %} placeholder="пароль не задан"{% endif %}>
+                  <button class="btn btn--sm" type="button" data-reveal-password="conn-{{ conn.service }}-password">Показать</button>
+                </div>
+                {% if not conn.has_auth %}<div class="hint">Пароль не задан — сервис принимает запросы без пароля (только loopback). Задайте пароль в разделе «Сервисы».</div>{% endif %}
+              </div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="empty">Redis и RabbitMQ не установлены или остановлены. Установите сервис в разделе «Сервисы».</div>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card detail-card">
       <div class="card__head"><h2 class="card__title">Basic Auth</h2><span class="card__sub">Пользователей: {{ basicAuth|length }}</span></div>
       <div class="card__body">
         <form method="post" action="{{ path('panel_resource_action', {section: 'features', id: siteId, action: 'save'}) }}" data-submit-state>

@@ -32,6 +32,9 @@ services:
         resource: '%kernel.project_dir%/src/Diagnostics'
         exclude: '%kernel.project_dir%/src/Diagnostics/Model'
 
+    App\Mail\:
+        resource: '%kernel.project_dir%/src/Mail'
+
     App\Php\:
         resource: '%kernel.project_dir%/src/Php'
 

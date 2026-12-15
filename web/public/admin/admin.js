@@ -14,7 +14,21 @@
     initEolConfirm();
     initFeatureDialog();
     initNavGroups();
+    initPasswordReveal();
   });
+
+  // Toggle a password field between masked and visible without any request.
+  function initPasswordReveal() {
+    document.querySelectorAll('[data-reveal-password]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var input = document.getElementById(button.getAttribute('data-reveal-password'));
+        if (!input) return;
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        button.textContent = show ? 'Скрыть' : 'Показать';
+      });
+    });
+  }
 
   // Each site feature has its own settings dialog. The dialogs live inside the
   // features form, so submitting one sends the whole feature map (the core

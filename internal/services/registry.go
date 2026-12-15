@@ -29,13 +29,22 @@ func All() []Definition {
 			ConfigPath: "/etc/redis/redis.conf", Port: 6379, MemoryMB: 256,
 			Template: `bind {{.Bind}}
 port {{.Port}}
-maxmemory {{.MemoryMB}}mb
+{{if .Password}}requirepass {{.Password}}
+{{end}}maxmemory {{.MemoryMB}}mb
 maxmemory-policy allkeys-lru
 save 900 1
 appendonly no
 daemonize yes
 supervised systemd
 dir /var/lib/redis
+`,
+		},
+		{
+			Name: "rabbitmq", Package: "rabbitmq-server", Unit: "rabbitmq-server",
+			ConfigPath: "/etc/rabbitmq/rabbitmq.conf", Port: 5672, MemoryMB: 256,
+			Template: `# Managed by Base200
+listeners.tcp.default = {{.Bind}}:{{.Port}}
+vm_memory_high_watermark.absolute = {{.MemoryMB}}MiB
 `,
 		},
 		{

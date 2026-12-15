@@ -1,0 +1,255 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}Почта — Base200{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Система</span> <span class="adm__crumb-sep">/</span> Почта{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Почта</h1>
+      <p class="adm__page-sub">Отправка писем с сайтов: sendmail, локальный SMTP, внешние сервисы и контроль активности</p>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert"><strong>Ядро недоступно</strong><br>{{ error }}</div>{% endif %}
+
+  {% set installed = overview.installed|default(false) %}
+  {% set active = overview.active|default(false) %}
+  {% set settings = overview.settings|default({}) %}
+  {% set hasPassword = overview.has_password|default(false) %}
+
+  {% if not installed %}
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">Локальная отправка почты</h2><span class="card__sub">Postfix send-only</span></div>
+      <div class="card__body">
+        <p class="hint">Письма с сайтов можно отправлять как через внешний SMTP-сервис, так и через <code>sendmail</code>: PHP <code>mail()</code>, WordPress <code>wp_mail()</code>, Laravel/Symfony с транспортом sendmail. Для этого ставится Postfix в режиме «только отправка»: он не принимает почту извне, слушает только localhost и не хранит ящики — только отправляет письма дальше напрямую или через внешний SMTP (smarthost).</p>
+        <div class="form__actions">
+          <form method="post" data-submit-state>
+            <input type="hidden" name="_token" value="{{ csrf_token('mail') }}">
+            <input type="hidden" name="action" value="install">
+            <button class="btn btn--primary" type="submit" data-submit-button>Установить Postfix</button>
+          </form>
+        </div>
+        {% if mailJobActive %}
+          <div class="note note--info" data-job-poll data-job-url="{{ path('panel_jobs_live', {ids: mailJob.id}) }}">
+            Задание #{{ mailJob.id }}: <span data-job-status>{{ mailJob.status == 'queued' ? 'в очереди' : (mailJob.progress|default('выполняется')) }}</span>
+          </div>
+        {% elseif mailJob and mailJob.status == 'failed' %}
+          <div class="note note--danger">Задание #{{ mailJob.id }} завершилось ошибкой: {{ mailJob.error|default('неизвестная ошибка') }}</div>
+        {% endif %}
+      </div>
+    </section>
+  {% else %}
+    <div class="grid-2">
+      <section class="card">
+        <div class="card__head">
+          <h2 class="card__title">Почтовый релей</h2>
+          <span class="bd bd--{{ active ? 'ok' : 'dn' }}">{{ active ? 'активен' : 'остановлен' }}</span>
+        </div>
+        <div class="card__body">
+          <div class="kv-row"><span class="u-muted">Sendmail</span><code>/usr/sbin/sendmail</code></div>
+          <div class="kv-row"><span class="u-muted">Отправка с сайта</span><code>mail() / sendmail</code></div>
+          <div class="kv-row"><span class="u-muted">Локальный SMTP</span><code>127.0.0.1:25</code></div>
+          <div class="kv-row"><span class="u-muted">Имя хоста</span><code>{{ overview.mailname|default('—') }}</code></div>
+          <div class="kv-row"><span class="u-muted">Очередь</span><span>{{ overview.queue.count|default(0) }} писем</span></div>
+          <p class="hint" style="margin-top: 12px">Внешний SMTP-сервис (SendGrid, Mailgun, Яндекс и т.п.) настраивается в самом сайте как обычно — панель его не меняет, только видит исходящие SMTP-соединения.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card__head"><h2 class="card__title">Доставка</h2><span class="card__sub">прямая или через smarthost</span></div>
+        <div class="card__body">
+          <form method="post" data-submit-state>
+            <input type="hidden" name="_token" value="{{ csrf_token('mail') }}">
+            <input type="hidden" name="action" value="config">
+            <div class="field">
+              <label class="label" for="mail-mode">Режим отправки</label>
+              <select class="select" id="mail-mode" name="mode">
+                <option value="direct" {{ settings.mode|default('direct') == 'direct' ? 'selected' }}>Напрямую (порт 25, нужен PTR и открытый 25)</option>
+                <option value="smarthost" {{ settings.mode|default('') == 'smarthost' ? 'selected' }}>Через внешний SMTP (smarthost)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="label" for="mail-host">SMTP-хост</label>
+              <input class="input" id="mail-host" name="host" value="{{ settings.host|default('') }}" placeholder="smtp.provider.com" autocomplete="off">
+            </div>
+            <div class="field">
+              <label class="label" for="mail-port">Порт</label>
+              <input class="input input--num" id="mail-port" name="port" type="number" min="1" max="65535" value="{{ settings.port|default(587) }}">
+            </div>
+            <div class="field">
+              <label class="label" for="mail-user">Логин</label>
+              <input class="input" id="mail-user" name="username" value="{{ settings.username|default('') }}" autocomplete="off">
+            </div>
+            <div class="field">
+              <label class="label" for="mail-pass">Пароль</label>
+              <input class="input" id="mail-pass" name="password" type="password" value="" autocomplete="new-password" placeholder="{{ hasPassword ? 'пароль сохранён — оставьте пустым' : 'не задан' }}">
+              <div class="hint">Пароль хранится только в Postfix (<code>/etc/postfix/sasl_passwd</code>, 0600 root), в базе панели его нет. Пустое поле сохраняет текущий пароль.</div>
+            </div>
+            <div class="field">
+              <label class="label" for="mail-tls">Шифрование</label>
+              <select class="select" id="mail-tls" name="tls">
+                <option value="starttls" {{ settings.tls|default('starttls') == 'starttls' ? 'selected' }}>STARTTLS (обычно 587)</option>
+                <option value="ssl" {{ settings.tls|default('') == 'ssl' ? 'selected' }}>SSL/TLS сразу (обычно 465)</option>
+                <option value="none" {{ settings.tls|default('') == 'none' ? 'selected' }}>Без шифрования</option>
+              </select>
+            </div>
+            <div class="form__actions">
+              <button class="btn btn--primary" type="submit" data-submit-button>Применить</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">Как настроить сайты</h2></div>
+      <div class="card__body">
+        <details class="feature-help">
+          <summary>WordPress</summary>
+          <p>По умолчанию <code>wp_mail()</code> использует PHP <code>mail()</code> → <code>/usr/sbin/sendmail</code> — после установки Postfix работает сразу. Если используете внешний SMTP (WP Mail SMTP и подобные плагины), укажите хост, порт, логин и пароль провайдера в плагине.</p>
+        </details>
+        <details class="feature-help">
+          <summary>Laravel</summary>
+          <p>Внешний SMTP: <code>MAIL_MAILER=smtp</code>, <code>MAIL_HOST</code>, <code>MAIL_PORT</code>, <code>MAIL_USERNAME</code>, <code>MAIL_PASSWORD</code>. Через локальный sendmail: <code>MAIL_MAILER=sendmail</code> (или <code>MAIL_MAILER=log</code> для отключения отправки на dev-копии).</p>
+        </details>
+        <details class="feature-help">
+          <summary>Symfony</summary>
+          <p>Внешний SMTP: <code>MAILER_DSN=smtp://user:pass@smtp.provider.com:587</code>. Через локальный sendmail: <code>MAILER_DSN=sendmail://default</code> или <code>native://default</code> (использует <code>sendmail_path</code> из PHP).</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card__head"><h2 class="card__title">Очередь Postfix</h2><span class="card__sub">{{ overview.queue.count|default(0) }} писем</span></div>
+      <div class="card__body">
+        {% if overview.queue.error|default('') != '' %}
+          <div class="note note--warn">Не удалось прочитать очередь: {{ overview.queue.error }}</div>
+        {% elseif overview.queue.text|default('') != '' %}
+          <pre class="log-view">{{ overview.queue.text }}</pre>
+        {% else %}
+          <div class="empty">Очередь пуста</div>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+
+  {% if activityError is not null %}<div class="note note--warn">Мониторинг почтовой активности недоступен: {{ activityError }}</div>{% endif %}
+  <section class="card">
+    <div class="card__head">
+      <h2 class="card__title">Мониторинг отправки</h2>
+      <span class="card__sub">порог: {{ activity.thresholds.connections_per_minute|default(30) }} соединений/мин, {{ activity.thresholds.messages_per_minute|default(30) }} писем/мин</span>
+    </div>
+    <div class="card__body">
+      {% if activity.alerts|default([]) is not empty %}
+        <div class="note note--warn">
+          <strong>Всплеск почтовой активности.</strong>
+          {% for alert in activity.alerts %}<div>{{ alert.title }}: {{ alert.meta }}</div>{% endfor %}
+          Проверьте сайты и логи ниже — это может быть массовая рассылка после взлома.
+        </div>
+      {% endif %}
+
+      <h3 class="dash-subhead">Исходящие SMTP-соединения <span class="dash-subhead__note">по пользователям сайтов</span></h3>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Пользователь</th><th>Сайты</th><th>Сейчас</th><th>За минуту</th><th>Последняя активность</th><th>Статус</th></tr></thead>
+        <tbody>
+          {% for row in activity.connections|default([]) %}
+            <tr>
+              <td><code>{{ row.user }}</code></td>
+              <td>{{ row.sites|default([])|join(', ')|default('—') }}</td>
+              <td>{{ row.current|default(0) }}</td>
+              <td>{{ row.per_minute|default(0) }}</td>
+              <td>{{ row.last_seen|default('')|b200_date }}</td>
+              <td>{% if row.alert|default(false) %}<span class="bd bd--dn">внимание</span>{% else %}<span class="bd bd--muted">норма</span>{% endif %}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6"><div class="empty">Активных исходящих SMTP-соединений нет</div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+
+      <h3 class="dash-subhead">Письма по логу Postfix <span class="dash-subhead__note">по домену отправителя</span></h3>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Домен отправителя</th><th>Сайт</th><th>За минуту</th><th>Последнее</th><th>Статус</th></tr></thead>
+        <tbody>
+          {% for row in activity.senders|default([]) %}
+            <tr>
+              <td><code>{{ row.domain }}</code></td>
+              <td>{{ row.site|default('—') }}</td>
+              <td>{{ row.per_minute|default(0) }}</td>
+              <td>{{ row.last_seen|default('')|b200_date }}</td>
+              <td>{% if row.alert|default(false) %}<span class="bd bd--dn">внимание</span>{% else %}<span class="bd bd--muted">норма</span>{% endif %}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5"><div class="empty">Писем через локальный Postfix за последнюю минуту не было</div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+      <div class="hint" style="margin-top: 10px">Соединения считаются по UID владельца сайта (порты 25/465/587/2525), письма — по строкам <code>postfix/qmgr</code> из <code>/var/log/mail.log</code>. Сайты, отправляющие через HTTP API почтовых сервисов, на этом уровне не видны.</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card__head"><h2 class="card__title">Лог почты</h2><span class="card__sub">/var/log/mail.log · последние 200 строк</span></div>
+    <div class="card__body">
+      {% if logs.exists|default(false) and logs.lines|default('') != '' %}
+        <pre class="log-view">{{ logs.lines }}</pre>
+      {% else %}
+        <div class="empty">Лог почты пока пуст</div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card__head">
+      <h2 class="card__title">DNS для доставки почты</h2>
+      <span class="card__sub">рекомендации по домену сайта</span>
+    </div>
+    <div class="card__body">
+      <form class="toolbar" method="get">
+        <label class="field field--inline"><span class="label">Сайт</span>
+          <select class="select" name="site">
+            {% for id, domain in siteOptions %}
+              <option value="{{ id }}" {{ selectedSite == id ? 'selected' }}>{{ domain }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="field field--inline"><span class="label">Селектор DKIM</span>
+          <input class="input input--mini" name="selector" value="{{ selector }}" placeholder="например, s1">
+        </label>
+        <button class="btn" type="submit">Проверить</button>
+      </form>
+      {% if dnsError is not null %}
+        <div class="note note--warn" style="margin-top: 12px">{{ dnsError }}</div>
+      {% elseif dnsReport is not null %}
+        <div class="hint" style="margin: 12px 0">
+          Домен: <code>{{ dnsReport.domain }}</code>
+          {% if dnsReport.server_ip|default('') != '' %} · IP сервера: <code>{{ dnsReport.server_ip }}</code>{% endif %}
+          · режим: {{ dnsReport.mode|default('direct') == 'smarthost' ? 'через внешний SMTP' : 'напрямую' }}
+        </div>
+        <div class="tbl-wrap"><table class="tbl">
+          <thead><tr><th>Запись</th><th>Сейчас</th><th>Рекомендация</th><th>Статус</th></tr></thead>
+          <tbody>
+            {% for record in dnsReport.records|default([]) %}
+              <tr>
+                <td>
+                  <strong>{{ record.type }}</strong> <code>{{ record.name }}</code>
+                  {% if record.note|default('') != '' %}<div class="hint tbl-hint">{{ record.note }}</div>{% endif %}
+                </td>
+                <td>{% if record.value|default('') != '' %}<code>{{ record.value }}</code>{% else %}<span class="u-muted">—</span>{% endif %}</td>
+                <td>{% if record.recommended|default('') != '' %}<code>{{ record.recommended }}</code>{% else %}<span class="u-muted">—</span>{% endif %}</td>
+                <td>
+                  {% if record.status == 'ok' %}<span class="bd bd--ok">настроено</span>
+                  {% elseif record.status == 'missing' %}<span class="bd bd--dn">не настроено</span>
+                  {% else %}<span class="bd bd--muted">к сведению</span>{% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table></div>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

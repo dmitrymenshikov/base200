@@ -47,11 +47,12 @@ final class DashboardController extends AbstractPanelController
             'services' => '/api/v1/services',
             'events' => '/api/v1/events',
             'php' => '/api/v1/php/versions',
+            'mail' => '/api/v1/mail/activity',
         ];
         if (!$this->isGranted('ROLE_ADMIN')) {
             // Admin-only sections are not requested at all: their 403s would
             // only turn into "данные недоступны" noise on every client page.
-            unset($endpoints['jobs'], $endpoints['audit'], $endpoints['services'], $endpoints['php'], $endpoints['events']);
+            unset($endpoints['jobs'], $endpoints['audit'], $endpoints['services'], $endpoints['php'], $endpoints['events'], $endpoints['mail']);
         }
         $data = [];
         $errors = [];
@@ -64,7 +65,7 @@ final class DashboardController extends AbstractPanelController
         }
         // Keys skipped for clients still exist, so the template and attention
         // logic never touch an undefined index.
-        $data += ['jobs' => [], 'audit' => [], 'services' => [], 'php' => [], 'events' => []];
+        $data += ['jobs' => [], 'audit' => [], 'services' => [], 'php' => [], 'events' => [], 'mail' => []];
 
         $latest = $data['metrics']['latest'] ?? null;
         $history = $data['metrics']['history'] ?? [];
@@ -85,6 +86,7 @@ final class DashboardController extends AbstractPanelController
             \is_array($latest) ? $latest : [],
             $this->alertThresholds(),
             $this->isGranted('ROLE_ADMIN'),
+            \is_array($data['mail'] ?? null) ? $data['mail'] : [],
         );
         // Items acknowledged earlier by this operator keep a compact row;
         // only genuinely new ones get the full banner again.
@@ -114,6 +116,7 @@ final class DashboardController extends AbstractPanelController
                 ++$activeServices;
             }
         }
+        $uptime = $this->uptime(\is_array($latest) ? ($latest['uptime_seconds'] ?? null) : null);
 
         $range = static function (array $values): string {
             if ([] === $values) {
@@ -148,10 +151,35 @@ final class DashboardController extends AbstractPanelController
             'attentionSeen' => $attentionSeen,
             'rootDisk' => $rootDisk,
             'activeServices' => $activeServices,
+            'uptime' => $uptime,
             'sslSiteIds' => array_fill_keys(array_map('intval', array_filter(array_map(static fn ($c): mixed => \is_array($c) ? ($c['site_id'] ?? null) : null, \is_array($data['certificates']) ? $data['certificates'] : []))), true),
 
             'now' => new \DateTimeImmutable(),
         ]);
+    }
+
+    /** Server uptime from /proc/uptime, formatted for the dashboard metric. */
+    private function uptime(mixed $seconds): array
+    {
+        if (!is_numeric($seconds) || (float) $seconds <= 0) {
+            return ['value' => '—', 'since' => null];
+        }
+        $seconds = (int) $seconds;
+        $days = intdiv($seconds, 86400);
+        $hours = intdiv($seconds % 86400, 3600);
+        $minutes = intdiv($seconds % 3600, 60);
+        if ($days > 0) {
+            $value = \sprintf('%d дн %d ч', $days, $hours);
+        } elseif ($hours > 0) {
+            $value = \sprintf('%d ч %d мин', $hours, $minutes);
+        } else {
+            $value = \sprintf('%d мин', $minutes);
+        }
+
+        return [
+            'value' => $value,
+            'since' => (new \DateTimeImmutable())->modify('-'.$seconds.' seconds'),
+        ];
     }
 
     /**
@@ -252,6 +280,7 @@ final class DashboardController extends AbstractPanelController
             'sites' => '/api/v1/sites',
             'php' => '/api/v1/php/versions',
             'services' => '/api/v1/services',
+            'mail' => '/api/v1/mail/activity',
         ] as $key => $path) {
             $result = $this->safeCall('GET', $path);
             $data[$key] = $result['ok'] ? $result['data'] : [];
@@ -268,6 +297,7 @@ final class DashboardController extends AbstractPanelController
             [],
             $this->alertThresholds(),
             $this->isGranted('ROLE_ADMIN'),
+            \is_array($data['mail'] ?? null) ? $data['mail'] : [],
         );
     }
 
@@ -307,12 +337,31 @@ final class DashboardController extends AbstractPanelController
      * @param array<mixed> $services
      * @param array<string, mixed> $latest
      * @param array{cpu: float, memory: float} $thresholds
+     * @param array<string, mixed> $mailActivity
      * @return array<int, array<string, string>>
      */
-    private function attention(array $jobs, array $certificates, array $sites, array $phpVersions, array $services, array $latest = [], array $thresholds = ['cpu' => 90.0, 'memory' => 90.0], bool $isAdmin = true): array
+    private function attention(array $jobs, array $certificates, array $sites, array $phpVersions, array $services, array $latest = [], array $thresholds = ['cpu' => 90.0, 'memory' => 90.0], bool $isAdmin = true, array $mailActivity = []): array
     {
         $items = [];
         $now = time();
+
+        if ($isAdmin) {
+            $addedOld = 0;
+            foreach (\is_array($mailActivity['alerts'] ?? null) ? $mailActivity['alerts'] : [] as $alert) {
+                if ($addedOld >= 2 || !\is_array($alert)) {
+                    break;
+                }
+                $items[] = [
+                    'id' => (string) ($alert['id'] ?? 'mail:alert'),
+                    'tone' => 'danger',
+                    'title' => (string) ($alert['title'] ?? 'Подозрительная почтовая активность'),
+                    'meta' => (string) ($alert['meta'] ?? '') . ' · проверьте раздел «Почта»',
+                    'link' => $this->generateUrl('panel_mail'),
+                    'label' => 'Почта',
+                ];
+                ++$addedOld;
+            }
+        }
 
         // Load alerts come from the admin-configured thresholds; they are a
         // signal only — nothing is throttled or stopped automatically.

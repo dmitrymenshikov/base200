@@ -83,13 +83,24 @@
             </div>
 
           {% else %}
-            <input class="input" id="f-{{ name }}" type="{{ type == 'password' ? 'password' : (type == 'number' ? 'number' : 'text') }}"
+            {% if type == 'password' %}
+              <div class="input-group">
+                <input class="input" id="f-{{ name }}" type="password"
+                       name="{{ name }}" value="{{ value is iterable ? value|join(',') : value }}"
+                       {% if field.placeholder|default(null) %}placeholder="{{ field.placeholder }}"{% endif %}
+                       {% if field.required|default(false) and itemId is null %}required{% endif %}
+                       autocomplete="new-password">
+                <button class="btn btn--sm" type="button" data-reveal-password="f-{{ name }}">Показать</button>
+              </div>
+            {% else %}
+            <input class="input" id="f-{{ name }}" type="{{ type == 'number' ? 'number' : 'text' }}"
                    name="{{ name }}" value="{{ value is iterable ? value|join(',') : value }}"
                    {% if field.placeholder|default(null) %}placeholder="{{ field.placeholder }}"{% endif %}
                    {% if field.required|default(false) and itemId is null %}required{% endif %}
                    {% if section == 'db-users' and name == 'username' and itemId is not null %}readonly{% endif %}
                    {% if section == 'users' and name == 'username' and itemId is not null %}readonly{% endif %}
                    {% if type == 'domain' %}data-slug-source{% endif %}>
+            {% endif %}
           {% endif %}
 
           {% if locked and field.immutable_hint|default(null) %}<div class="hint">{{ field.immutable_hint }}</div>

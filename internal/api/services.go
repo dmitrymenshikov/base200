@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/dmitrymenshikov/base200/internal/services"
@@ -187,7 +188,11 @@ type serviceConfigPatch struct {
 	Port     *int    `json:"port"`
 	MemoryMB *int    `json:"memory_mb"`
 	Bind     *string `json:"bind"`
+	Username *string `json:"username"`
+	Password *string `json:"password"`
 }
+
+var reServiceUsername = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
@@ -229,6 +234,52 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 		}
 		svc.Bind = *patch.Bind
 	}
+	accountChanged := false
+	if patch.Username != nil {
+		username := strings.TrimSpace(*patch.Username)
+		if username != "" && !reServiceUsername.MatchString(username) {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid service username")
+			return
+		}
+		if username != svc.Username {
+			svc.Username = username
+			accountChanged = true
+		}
+	}
+	if patch.Password != nil && *patch.Password != "" {
+		if len(*patch.Password) < 8 || len(*patch.Password) > 128 || strings.ContainsAny(*patch.Password, "\r\n") {
+			writeError(w, http.StatusBadRequest, "bad_request", "password must be 8..128 characters without line breaks")
+			return
+		}
+		if s.secrets == nil {
+			writeError(w, http.StatusInternalServerError, "internal", "credential cipher is unavailable")
+			return
+		}
+		enc, err := s.secrets.Encrypt(*patch.Password)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		svc.Password = *patch.Password
+		svc.PasswordEnc = enc
+		svc.HasPassword = true
+		accountChanged = true
+	}
+	if svc.PasswordEnc != "" && svc.Password == "" && s.secrets != nil {
+		if plain, err := s.secrets.Decrypt(svc.PasswordEnc); err == nil {
+			svc.Password = plain
+		}
+	}
+	if name == "rabbitmq" && svc.Username == "" && svc.Password != "" {
+		svc.Username = "base200"
+		accountChanged = true
+	}
+	if name == "rabbitmq" && svc.Installed && svc.Username != "" && svc.Password != "" {
+		if err := s.helper.RabbitMQUser(svc.Username, svc.Password); err != nil {
+			writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+			return
+		}
+	}
 	config, err := services.RenderConfig(def, svc)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
@@ -253,8 +304,85 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
+	if accountChanged || svc.Username != "" || svc.PasswordEnc != "" {
+		if err := s.store.UpdateServiceAccount(r.Context(), name, svc.Username, svc.PasswordEnc); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	}
 	s.audit(r, "service.config.update", "service:"+name,
-		map[string]any{"port": svc.Port, "memory_mb": svc.MemoryMB, "bind": svc.Bind})
+		map[string]any{"port": svc.Port, "memory_mb": svc.MemoryMB, "bind": svc.Bind, "username": svc.Username})
 	svc, _ = s.store.GetService(r.Context(), name)
 	writeJSON(w, http.StatusOK, svc)
+}
+
+// serviceConnections exposes the shared connection details of installed and
+// active Redis/RabbitMQ instances to panel users (clients need them to connect
+// their applications). Passwords are decrypted only for this response.
+func (s *Server) serviceConnections(w http.ResponseWriter, r *http.Request) {
+	if p := principalFrom(r); p == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	list, err := s.store.ListServices(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	type connection struct {
+		Service  string `json:"service"`
+		Title    string `json:"title"`
+		Host     string `json:"host"`
+		Port     int    `json:"port"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Vhost    string `json:"vhost,omitempty"`
+		HasAuth  bool   `json:"has_auth"`
+	}
+	out := []connection{}
+	for i := range list {
+		svc := &list[i]
+		if svc.Name != "redis" && svc.Name != "rabbitmq" {
+			continue
+		}
+		if s.helper != nil {
+			s.syncService(r, svc)
+		}
+		if !svc.Installed || svc.Status != "active" {
+			continue
+		}
+		password := ""
+		if svc.PasswordEnc != "" && s.secrets != nil {
+			if plain, err := s.secrets.Decrypt(svc.PasswordEnc); err == nil {
+				password = plain
+			}
+		}
+		host := svc.Bind
+		if host == "" || host == "0.0.0.0" {
+			host = "127.0.0.1"
+		}
+		if host == "localhost" {
+			host = "127.0.0.1"
+		}
+		switch svc.Name {
+		case "redis":
+			out = append(out, connection{
+				Service: "redis", Title: "Redis", Host: host, Port: svc.Port,
+				Username: "default", Password: password, HasAuth: password != "",
+			})
+		case "rabbitmq":
+			username := svc.Username
+			if username == "" {
+				username = "guest"
+				if password == "" {
+					password = "guest"
+				}
+			}
+			out = append(out, connection{
+				Service: "rabbitmq", Title: "RabbitMQ", Host: host, Port: svc.Port,
+				Username: username, Password: password, Vhost: "/", HasAuth: true,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }

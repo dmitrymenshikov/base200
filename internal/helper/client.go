@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dmitrymenshikov/base200/internal/mail"
 )
 
 // Client talks to the root helper over a Unix socket.
@@ -306,11 +308,85 @@ func (c *Client) ServicePackages(pkg, action string) (string, error) {
 
 // ServiceUnit runs a systemctl action on an allowlisted unit.
 func (c *Client) ServiceUnit(unit, action string) (string, error) {
-	resp, err := c.Call(OpServiceUnit, map[string]string{"unit": unit, "action": action})
+	resp, err := c.CallLong(OpServiceUnit, map[string]string{"unit": unit, "action": action}, 60*time.Second)
 	if err != nil {
 		return "", err
 	}
 	return resp.Data["status"], nil
+}
+
+// MailInstall installs the send-only Postfix package and writes its base
+// configuration. Apt may take minutes, so the timeout is long.
+func (c *Client) MailInstall(mailname string) (string, error) {
+	resp, err := c.CallLong(OpMailInstall, map[string]string{"mailname": mailname}, 20*time.Minute)
+	if err != nil {
+		return "", err
+	}
+	return resp.Data["output"], nil
+}
+
+// MailApply regenerates main.cf/sasl_passwd and restarts Postfix.
+func (c *Client) MailApply(params map[string]string) error {
+	_, err := c.CallLong(OpMailApply, params, 30*time.Second)
+	return err
+}
+
+// MailStatus reports whether Postfix/sendmail exist, whether the unit is
+// active and whether a smarthost password is stored.
+func (c *Client) MailStatus() (installed, active, hasPassword bool, err error) {
+	resp, err := c.Call(OpMailStatus, nil)
+	if err != nil {
+		return false, false, false, err
+	}
+	return resp.Data["installed"] == "1", resp.Data["active"] == "active", resp.Data["has_password"] == "1", nil
+}
+
+// MailQueue returns the raw `postqueue -p` output and its entry count.
+func (c *Client) MailQueue() (string, int, error) {
+	resp, err := c.Call(OpMailQueue, nil)
+	if err != nil {
+		return "", 0, err
+	}
+	count, _ := strconv.Atoi(resp.Data["count"])
+	return resp.Data["queue"], count, nil
+}
+
+// MailConnections samples active outbound SMTP connections.
+func (c *Client) MailConnections() ([]mail.SMTPConnection, error) {
+	resp, err := c.Call(OpMailConnections, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []mail.SMTPConnection
+	if raw := resp.Data["connections"]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// WorkerApply creates/updates and starts a generated site worker unit.
+func (c *Client) WorkerApply(spec WorkerSpec) error {
+	_, err := c.CallLong(OpWorkerApply, map[string]string{
+		"unit": spec.Unit, "username": spec.Username, "workdir": spec.Workdir,
+		"command": spec.Command, "description": spec.Description,
+	}, 30*time.Second)
+	return err
+}
+
+// WorkerDelete stops and removes a generated site worker unit.
+func (c *Client) WorkerDelete(unit string) error {
+	_, err := c.Call(OpWorkerDelete, map[string]string{"unit": unit})
+	return err
+}
+
+// RabbitMQUser creates or updates the shared RabbitMQ account.
+func (c *Client) RabbitMQUser(username, password string) error {
+	_, err := c.CallLong(OpRabbitUser, map[string]string{
+		"username": username, "password": password,
+	}, 30*time.Second)
+	return err
 }
 
 // SSHDTest validates the generated sshd configuration.

@@ -32,7 +32,7 @@
 {% block body %}
   {% if errors is not empty %}
     <div class="note note--warn">
-      Некоторые данные недоступны: {% for key, message in errors %}{{ {status: 'состояние', metrics: 'метрики', sites: 'сайты', databases: 'базы данных', ssl: 'сертификаты', backups: 'бэкапы', jobs: 'задания', audit: 'журнал', services: 'сервисы', events: 'события', php: 'версии PHP'}[key]|default(key) }} — {{ message }}{% if not loop.last %}; {% endif %}{% endfor %}.
+      Некоторые данные недоступны: {% for key, message in errors %}{{ {status: 'состояние', metrics: 'метрики', sites: 'сайты', databases: 'базы данных', ssl: 'сертификаты', backups: 'бэкапы', jobs: 'задания', audit: 'журнал', services: 'сервисы', events: 'события', php: 'версии PHP', mail: 'почта'}[key]|default(key) }} — {{ message }}{% if not loop.last %}; {% endif %}{% endfor %}.
       Проверьте <a href="{{ path('panel_diagnostics') }}">диагностику</a>.
     </div>
   {% endif %}
@@ -130,6 +130,10 @@
     <section class="card dash-card dash-health" aria-labelledby="dash-health-title">
       <div class="card__head"><h2 class="card__title" id="dash-health-title">Состояние системы</h2><a class="card__actions" href="{{ path('panel_diagnostics') }}">Подробнее <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
       <div class="card__body">
+        <h3 class="dash-subhead">Сервер <span class="dash-subhead__note">{{ uptime.since is not null ? 'запущен ' ~ uptime.since|date('d.m.Y в H:i') : 'нет данных' }}</span></h3>
+        <ul class="dash-list">
+          <li class="dash-service"><span class="dash-service__dot" style="background: var(--ok)"></span><span>Аптайм</span><span class="dash-service__state" style="color: var(--ok)">{{ uptime.value }}</span></li>
+        </ul>
         <h3 class="dash-subhead">Сервисы <span class="dash-subhead__note">{{ activeServices }} из {{ services|length }} активны</span></h3>
         <ul class="dash-list">
           {% for service in services %}

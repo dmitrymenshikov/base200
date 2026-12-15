@@ -15,6 +15,7 @@ import (
 	"github.com/dmitrymenshikov/base200/internal/config"
 	"github.com/dmitrymenshikov/base200/internal/helper"
 	"github.com/dmitrymenshikov/base200/internal/jobs"
+	"github.com/dmitrymenshikov/base200/internal/mail"
 	"github.com/dmitrymenshikov/base200/internal/metrics"
 	"github.com/dmitrymenshikov/base200/internal/secrets"
 	"github.com/dmitrymenshikov/base200/internal/siteusage"
@@ -61,6 +62,15 @@ type Helper interface {
 	BackupRestore(kind, path string) error
 	BackupDelete(path string) error
 
+	MailInstall(mailname string) (string, error)
+	MailApply(params map[string]string) error
+	MailStatus() (installed, active, hasPassword bool, err error)
+	MailQueue() (string, int, error)
+	MailConnections() ([]mail.SMTPConnection, error)
+	WorkerApply(spec helper.WorkerSpec) error
+	WorkerDelete(unit string) error
+	RabbitMQUser(username, password string) error
+
 	// S12: privileged database and per-site auth operations.
 	Database(action, engine, name, user, password, database string, privileges ...string) (map[string]string, error)
 	DatabaseDump(database, engine, path string) (string, error)
@@ -93,6 +103,7 @@ type Server struct {
 	limiter    *rateLimiter
 	monitor    *metrics.Monitor
 	usage      *siteusage.Collector
+	mailMon    *mail.Monitor
 	secrets    *secrets.Cipher
 
 	localServer  *http.Server
@@ -141,6 +152,13 @@ func (s *Server) SetMonitor(m *metrics.Monitor) {
 func (s *Server) SetUsage(u *siteusage.Collector) {
 	s.mu.Lock()
 	s.usage = u
+	s.mu.Unlock()
+}
+
+// SetMailMonitor attaches the outgoing mail activity monitor.
+func (s *Server) SetMailMonitor(m *mail.Monitor) {
+	s.mu.Lock()
+	s.mailMon = m
 	s.mu.Unlock()
 }
 
@@ -242,6 +260,20 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/v1/services/{name}", s.removeService)
 	mux.HandleFunc("POST /api/v1/services/{name}/action", s.serviceAction)
 	mux.HandleFunc("PATCH /api/v1/services/{name}", s.updateService)
+
+	mux.HandleFunc("GET /api/v1/mail", s.mailOverview)
+	mux.HandleFunc("POST /api/v1/mail/install", s.mailInstall)
+	mux.HandleFunc("PATCH /api/v1/mail/config", s.mailConfig)
+	mux.HandleFunc("GET /api/v1/mail/logs", s.mailLogs)
+	mux.HandleFunc("GET /api/v1/mail/activity", s.mailActivity)
+	mux.HandleFunc("GET /api/v1/mail/dns", s.mailDNS)
+
+	mux.HandleFunc("GET /api/v1/services/connections", s.serviceConnections)
+
+	mux.HandleFunc("GET /api/v1/sites/{id}/workers", s.listSiteWorkers)
+	mux.HandleFunc("POST /api/v1/sites/{id}/workers", s.createSiteWorker)
+	mux.HandleFunc("POST /api/v1/sites/{id}/workers/{worker}/action", s.siteWorkerAction)
+	mux.HandleFunc("DELETE /api/v1/sites/{id}/workers/{worker}", s.deleteSiteWorker)
 
 	mux.HandleFunc("GET /api/v1/tools", s.listTools)
 	mux.HandleFunc("POST /api/v1/tools/{key}/install", s.installTool)

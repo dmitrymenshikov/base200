@@ -1586,7 +1586,7 @@ RestartSec=2
 # Conservative hardening: the helper legitimately runs apt/chown and writes
 # /etc, /var/www and /var/lib, so ProtectSystem=strict would break it.
 NoNewPrivileges=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

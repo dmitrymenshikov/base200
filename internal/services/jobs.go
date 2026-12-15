@@ -14,6 +14,7 @@ import (
 type Helper interface {
 	ServicePackages(pkg, action string) (string, error)
 	ServiceUnit(unit, action string) (string, error)
+	WriteConfig(path, content string, mode int) error
 }
 
 type serviceJobPayload struct {
@@ -43,11 +44,29 @@ func RegisterJobs(jm *jobs.Manager, st *store.Store, h Helper, log *slog.Logger)
 		}); err != nil {
 			return "", err
 		}
+		// RabbitMQ needs its managed config before the first start so it binds
+		// loopback only and honours the advertised port/memory.
+		if def.Name == "rabbitmq" {
+			svc, err := st.GetService(ctx, def.Name)
+			if err != nil {
+				return "", err
+			}
+			config, err := RenderConfig(def, svc)
+			if err != nil {
+				return "", err
+			}
+			if err := h.WriteConfig(def.ConfigPath, config, 0o644); err != nil {
+				return "", err
+			}
+			if err := st.UpdateServiceConfig(ctx, def.Name, svc.Port, svc.MemoryMB, svc.Bind, config); err != nil {
+				return "", err
+			}
+		}
 		jobs.Progress(ctx, st, "Включаем автозапуск и запускаем сервис")
 		if _, err := h.ServiceUnit(def.Unit, "enable"); err != nil {
 			return "", err
 		}
-		if _, err := h.ServiceUnit(def.Unit, "start"); err != nil {
+		if _, err := h.ServiceUnit(def.Unit, "restart"); err != nil {
 			return "", err
 		}
 		// A package that was installed but cannot start is not "installed"

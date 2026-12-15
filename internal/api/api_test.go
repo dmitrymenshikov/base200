@@ -23,6 +23,7 @@ import (
 	"github.com/dmitrymenshikov/base200/internal/config"
 	"github.com/dmitrymenshikov/base200/internal/helper"
 	"github.com/dmitrymenshikov/base200/internal/jobs"
+	"github.com/dmitrymenshikov/base200/internal/mail"
 	"github.com/dmitrymenshikov/base200/internal/metrics"
 	"github.com/dmitrymenshikov/base200/internal/phpversions"
 	"github.com/dmitrymenshikov/base200/internal/services"
@@ -126,6 +127,18 @@ func (f *fakeHelper) ServicePackages(string, string) (string, error) { return ""
 func (f *fakeHelper) ServiceUnit(_, _ string) (string, error) {
 	return "active (running)", f.err
 }
+func (f *fakeHelper) MailInstall(string) (string, error) { return "ok", f.err }
+func (f *fakeHelper) MailApply(map[string]string) error  { return f.err }
+func (f *fakeHelper) MailStatus() (bool, bool, bool, error) {
+	return false, false, false, f.err
+}
+func (f *fakeHelper) MailQueue() (string, int, error) { return "", 0, f.err }
+func (f *fakeHelper) MailConnections() ([]mail.SMTPConnection, error) {
+	return nil, f.err
+}
+func (f *fakeHelper) WorkerApply(helper.WorkerSpec) error { return f.err }
+func (f *fakeHelper) WorkerDelete(string) error           { return f.err }
+func (f *fakeHelper) RabbitMQUser(string, string) error   { return f.err }
 func (f *fakeHelper) Certbot(string, string, bool, string) (string, error) {
 	return "ok", f.err
 }
@@ -1229,7 +1242,7 @@ func TestServicesAPI(t *testing.T) {
 		t.Fatalf("services = %d: %s", code, data)
 	}
 	var list []store.Service
-	if err := json.Unmarshal(data, &list); err != nil || len(list) != 4 {
+	if err := json.Unmarshal(data, &list); err != nil || len(list) != 5 {
 		t.Fatalf("services: %s err=%v", data, err)
 	}
 	code, data = env.request(t, http.MethodPost, "/api/v1/services/redis/install", "", nil)

@@ -15,6 +15,10 @@ diagnostics_controllers:
     resource: '../../src/Diagnostics/Controller/'
     type: attribute
 
+mail_controllers:
+    resource: '../../src/Mail/Controller/'
+    type: attribute
+
 php_controllers:
     resource: '../../src/Php/Controller/'
     type: attribute

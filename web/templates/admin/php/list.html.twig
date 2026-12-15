@@ -56,7 +56,9 @@
           {% endif %}
 
           <div class="php-tile__actions">
-            {% if row.installed|default(false) %}
+            {% if jobActive and not row.installed|default(false) %}
+              <button class="btn btn--sm btn--pending" type="button" disabled>{{ icons.action('install') }}Устанавливается…</button>
+            {% elseif row.installed|default(false) %}
               <a class="btn btn--sm btn--primary" href="{{ path('panel_php_version', {version: ver}) }}">{{ icons.action('edit') }}Модули</a>
               <form method="post" action="{{ path('panel_php_update', {version: ver}) }}" class="inline-form" data-submit-state>
                 <input type="hidden" name="_token" value="{{ csrf_token('action') }}">

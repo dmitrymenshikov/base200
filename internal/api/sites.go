@@ -767,6 +767,18 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err, "site")
 		return
 	}
+	// Workers are systemd units linked to the site; stop and remove them
+	// before the directory and database row disappear.
+	if s.helper != nil {
+		if workers, err := s.store.ListSiteWorkers(r.Context(), id); err == nil {
+			for _, worker := range workers {
+				if err := s.helper.WorkerDelete(worker.Unit); err != nil {
+					writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+					return
+				}
+			}
+		}
+	}
 	path := sites.ConfigPath(id)
 	existed, old, err := s.helper.ReadFile(path)
 	if err != nil {

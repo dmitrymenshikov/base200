@@ -44,7 +44,9 @@
             <div class="note note--danger">Задание #{{ job.id }}: {{ job.error|default('ошибка') }}</div>
           {% endif %}
           <div class="tool-tile__actions">
-            {% if tool.installed|default(false) %}
+            {% if jobActive %}
+              <button class="btn btn--sm btn--pending" type="button" disabled>{{ icons.action(job.type == 'tool.remove' ? 'delete' : 'install') }}{{ job.type == 'tool.remove' ? 'Удаляется…' : 'Устанавливается…' }}</button>
+            {% elseif tool.installed|default(false) %}
               <form method="post" action="{{ path('panel_resource_action', {section: 'tools', id: key, action: 'remove'}) }}" class="inline-form" data-submit-state>
                 <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
                 <button class="btn btn--sm btn--danger" type="submit" data-submit-button data-confirm="Удалить {{ tool.name|default(key) }}? Инструмент перестанет быть доступен по SSH.">{{ icons.action('delete') }}Удалить</button>

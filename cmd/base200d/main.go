@@ -19,6 +19,7 @@ import (
 	"github.com/dmitrymenshikov/base200/internal/helper"
 	"github.com/dmitrymenshikov/base200/internal/jobs"
 	"github.com/dmitrymenshikov/base200/internal/logging"
+	"github.com/dmitrymenshikov/base200/internal/mail"
 	"github.com/dmitrymenshikov/base200/internal/metrics"
 	"github.com/dmitrymenshikov/base200/internal/phpversions"
 	"github.com/dmitrymenshikov/base200/internal/services"
@@ -102,6 +103,7 @@ func main() {
 	services.RegisterJobs(jm, st, hc, log)
 	tools.RegisterJobs(jm, hc, log)
 	backups.RegisterJobs(jm, st, hc, log)
+	mail.RegisterJobs(jm, st, hc, log)
 	var wg sync.WaitGroup
 	start := func(fn func()) {
 		wg.Add(1)
@@ -155,6 +157,12 @@ func main() {
 		}, log)
 	srv.SetUsage(usage)
 	start(func() { usage.Start(ctx) })
+
+	// Outgoing mail activity: per-UID SMTP connections and Postfix sender
+	// rates for the "Почта" screen and the dashboard attention banner.
+	mailMon := mail.NewMonitor(hc, log)
+	srv.SetMailMonitor(mailMon)
+	start(func() { mailMon.Start(ctx) })
 
 	// Remove expired tokens periodically.
 	start(func() {

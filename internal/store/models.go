@@ -108,17 +108,21 @@ type Certificate struct {
 	CreatedAt string   `json:"created_at"`
 }
 
-// Service is one managed system service (redis, memcached, postgresql).
+// Service is one managed system service (redis, memcached, postgresql, mysql, rabbitmq).
 type Service struct {
-	Name      string `json:"name"`
-	Package   string `json:"package"`
-	Unit      string `json:"unit"`
-	Installed bool   `json:"installed"`
-	Active    bool   `json:"active"`
-	Port      int    `json:"port"`
-	MemoryMB  int    `json:"memory_mb"`
-	Bind      string `json:"bind"`
-	Config    string `json:"config"`
+	Name        string `json:"name"`
+	Package     string `json:"package"`
+	Unit        string `json:"unit"`
+	Installed   bool   `json:"installed"`
+	Active      bool   `json:"active"`
+	Port        int    `json:"port"`
+	MemoryMB    int    `json:"memory_mb"`
+	Bind        string `json:"bind"`
+	Username    string `json:"username,omitempty"`
+	PasswordEnc string `json:"-"`
+	Password    string `json:"-"`
+	HasPassword bool   `json:"has_password,omitempty"`
+	Config      string `json:"config"`
 	// Status and Detail are computed at request time from systemd. They are
 	// not stored columns: a down service must be visible even when its DBMS
 	// cannot be reached.

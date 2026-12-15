@@ -61,6 +61,9 @@
         {% if sections.settings|default(null) is not null %}
           <a href="{{ path('panel_settings') }}" class="{{ activeSection == 'settings' ? 'is-active' }}">Настройки</a>
         {% endif %}
+        {% if is_granted('ROLE_ADMIN') %}
+          <a href="{{ path('panel_mail') }}" class="{{ activeSection == 'mail' ? 'is-active' }}">Почта</a>
+        {% endif %}
       </details>
     {% endif %}
   </nav>

@@ -301,6 +301,10 @@ final class ResourceController extends AbstractPanelController
         }
 
         $secret = $this->secrets->take($request);
+        $workersResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/workers');
+        $workers = $workersResult['ok'] && \is_array($workersResult['data']) ? $workersResult['data'] : [];
+        $connectionsResult = $this->safeCall('GET', '/api/v1/services/connections');
+        $connections = $connectionsResult['ok'] && \is_array($connectionsResult['data']) ? $connectionsResult['data'] : [];
         $response = $this->render('admin/site/detail.html.twig', [
             'active' => 'sites',
             'site' => $loaded['data'],
@@ -328,6 +332,8 @@ final class ResourceController extends AbstractPanelController
             'dbBytes' => max(0, (int) ($usage['total_bytes'] ?? 0) - (int) ($usage['site_bytes'] ?? 0)),
             'backups' => array_slice($backups, 0, 5),
             'backupStats' => $backupStats,
+            'workers' => $workers,
+            'connections' => $connections,
             'error' => $loaded['ok'] ? null : $loaded['error'],
             'oneTimeSecret' => $secret,
         ]);

@@ -1061,6 +1061,46 @@ func (s *Server) execute(req Request) Response {
 			return Response{OK: false, Error: err.Error()}
 		}
 		return Response{OK: true, Data: map[string]string{"output": out}}
+	case OpMailInstall:
+		out, err := s.mailInstall(req.Params["mailname"])
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Data: map[string]string{"output": out}}
+	case OpMailApply:
+		if err := s.mailApply(req.Params); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true}
+	case OpMailStatus:
+		return Response{OK: true, Data: s.mailStatus()}
+	case OpMailQueue:
+		text, count, err := s.mailQueue()
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Data: map[string]string{"queue": text, "count": count}}
+	case OpMailConnections:
+		data, err := s.mailConnections()
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Data: map[string]string{"connections": data}}
+	case OpWorkerApply:
+		if err := s.workerApply(req.Params); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true}
+	case OpWorkerDelete:
+		if err := s.workerDelete(req.Params["unit"]); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true}
+	case OpRabbitUser:
+		if err := s.rabbitMQUser(req.Params["username"], req.Params["password"]); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true}
 	case OpCertbot:
 		action := req.Params["action"]
 		var args []string

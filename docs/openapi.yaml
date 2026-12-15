@@ -458,7 +458,7 @@ components:
     Service:
       type: object
       properties:
-        name: {type: string, enum: [redis, memcached, postgresql, mysql]}
+        name: {type: string, enum: [redis, rabbitmq, memcached, postgresql, mysql]}
         package: {type: string}
         unit: {type: string}
         installed: {type: boolean}
@@ -1750,7 +1750,7 @@ paths:
       - name: name
         in: path
         required: true
-        schema: {type: string, enum: [redis, memcached, postgresql, mysql]}
+        schema: {type: string, enum: [redis, rabbitmq, memcached, postgresql, mysql]}
     get:
       summary: Get a service (admin)
       security: [{bearerAuth: []}]
@@ -2430,3 +2430,125 @@ paths:
         '403': {description: Path outside the caller's roots, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
         '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
         '502': {description: Privileged helper error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/mail:
+    get:
+      summary: Outgoing mail relay overview (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: "{installed,active,has_password,mailname,settings,queue}"}
+        '502': {description: Helper error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/mail/install:
+    post:
+      summary: Install send-only Postfix via Job (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '202': {description: Job queued}
+        '409': {description: Already installed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/mail/config:
+    patch:
+      summary: Update direct/smarthost delivery and apply Postfix config (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode: {type: string, enum: [direct, smarthost]}
+                host: {type: string}
+                port: {type: integer}
+                username: {type: string}
+                password: {type: string, description: Empty keeps the existing sasl_passwd entry}
+                tls: {type: string, enum: [starttls, ssl, none]}
+      responses:
+        '200': {description: Applied settings}
+        '400': {description: Invalid config, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Postfix not installed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/mail/logs:
+    get:
+      summary: Tail of /var/log/mail.log (admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: lines
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 200}
+      responses:
+        '200': {description: "{exists, lines}"}
+  /api/v1/mail/activity:
+    get:
+      summary: Per-owner SMTP connection rates and sender-domain message rates (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: "{monitor, thresholds, connections, senders, alerts}"}
+  /api/v1/mail/dns:
+    get:
+      summary: SPF/DMARC/DKIM/MX/PTR recommendations for a domain
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: domain
+          in: query
+          required: true
+          schema: {type: string}
+        - name: selector
+          in: query
+          schema: {type: string, description: DKIM selector from the mail provider}
+      responses:
+        '200': {description: DNS report}
+        '403': {description: Domain does not belong to the caller}
+  /api/v1/services/connections:
+    get:
+      summary: Shared host/port/credentials of active Redis and RabbitMQ
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: "[{service,title,host,port,username,password,vhost,has_auth}]"}
+        '401': {description: Unauthorized, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/sites/{id}/workers:
+    get:
+      summary: List worker daemons of a site (owner or admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200': {description: "[{id,site_id,name,command,unit,status,active,created_at,updated_at}]"}
+    post:
+      summary: Create and start a worker daemon (owner or admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, command]
+              properties:
+                name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,23}$'}
+                command: {type: string, description: Command line started in the site root as the site UNIX user}
+      responses:
+        '201': {description: Worker created and started}
+        '400': {description: Invalid name/command or worker limit reached}
+        '409': {description: Worker with this name already exists}
+  /api/v1/sites/{id}/workers/{worker}/action:
+    post:
+      summary: Start, stop or restart a site worker daemon (owner or admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {type: string, enum: [start, stop, restart]}
+      responses:
+        '200': {description: Updated worker}
+  /api/v1/sites/{id}/workers/{worker}:
+    delete:
+      summary: Stop and remove a site worker daemon (owner or admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Deleted}

@@ -274,7 +274,13 @@
                     {% endif %}
                     {% if section == 'services' %}
                       {% set sname = row.name|default('') %}
-                      {% if row.installed|default(false) %}
+                      {% set sjob = serviceJobs[sname]|default(null) %}
+                      {% set sjobActive = sjob and sjob.status in ['queued', 'running'] %}
+                      {% if sjobActive %}
+                        <button class="btn btn--sm btn--pending" type="button" disabled>
+                          {{ icons.action(sjob.type == 'service.remove' ? 'delete' : 'install') }}{{ sjob.type == 'service.remove' ? 'Удаляется…' : 'Устанавливается…' }}
+                        </button>
+                      {% elseif row.installed|default(false) %}
                         {% set isActive = row.status|default('') == 'active' %}
                         {% if isActive %}
                           {% for action in ['restart', 'stop'] %}

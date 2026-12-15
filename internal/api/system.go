@@ -76,6 +76,11 @@ func (s *Server) bootUnits(r *http.Request) []string {
 			}
 		}
 	}
+	if s.helper != nil {
+		if installed, _, _, err := s.helper.MailStatus(); err == nil && installed {
+			add("postfix")
+		}
+	}
 	return units
 }
 
