@@ -46,6 +46,7 @@
 | Команда | Назначение |
 |---|---|
 | `base200 site list/create/apply/delete` | виртуальные хосты |
+| `base200 site usage <name\|id> [--window 1h\|24h\|7d\|30d] [--min-requests N] [--limit N]` | скорость ответа сайта (avg/p95/max) и самые медленные страницы; `--output json` отдаёт серию и таблицу целиком |
 | `base200 site create <name> --domain ... --preset ... --php ... --owner ID --php-setting k=v` | создание сайта; владелец один, файлы и группа принадлежат его системному аккаунту (без `--owner` — первый активный администратор) |
 | `base200 preset list/duplicate/delete/restore-defaults` | nginx-пресеты |
 | `base200 php versions [--refresh]`, `install/default/enable/disable`, `modules`, `module install/enable/disable/remove` | версии и модули PHP |
@@ -68,6 +69,8 @@
 |---|---|
 | `base200 db create NAME [--engine postgresql|mysql] [--owner ID]` | создать БД (Redis — только сервис кэша, логических БД нет) |
 | `base200 db list` | список баз (ID, имя, движок, владелец, статус) |
+| `base200 db dump <name\|id>` | SQL-дамп в `/var/lib/base200/backups` (выводит путь к файлу; `--output json` — `{database, path}`) |
+| `base200 db restore <name\|id> <dump.sql>` | залить SQL-дамп в БД; принимаются только `.sql`-файлы из `/var/lib/base200/backups` (остальные пути отклоняются с `bad_request`) |
 | `base200 db user-add DB_ID --username USER --password PASS` | создать пользователя БД (пароль показывается один раз) |
 | `base200 db user-list DB_ID` | пользователи БД |
 | `base200 db delete ID` | удалить БД |

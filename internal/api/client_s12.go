@@ -41,6 +41,28 @@ func (c *Client) DeleteDatabase(id int64) error {
 	return err
 }
 
+// DumpDatabase writes a plain SQL dump under /var/lib/base200/backups and
+// returns its path.
+func (c *Client) DumpDatabase(id int64) (string, error) {
+	data, err := c.request(http.MethodPost, "/api/v1/databases/"+idPath(id)+"/dump", map[string]any{})
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Path string `json:"path"`
+	}
+	err = json.Unmarshal(data, &out)
+	return out.Path, err
+}
+
+// RestoreDatabase loads a SQL dump into the database. The path must point to a
+// .sql file directly inside /var/lib/base200/backups; the API and the helper
+// reject anything else.
+func (c *Client) RestoreDatabase(id int64, path string) error {
+	_, err := c.request(http.MethodPost, "/api/v1/databases/"+idPath(id)+"/restore", map[string]string{"path": path})
+	return err
+}
+
 // CreateDBUser creates an engine user and returns the plaintext once.
 func (c *Client) CreateDBUser(dbID int64, username, password, privileges string) (*store.DBUser, error) {
 	data, err := c.request(http.MethodPost, "/api/v1/databases/"+idPath(dbID)+"/users",

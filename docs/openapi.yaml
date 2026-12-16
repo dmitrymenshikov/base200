@@ -993,10 +993,10 @@ paths:
       parameters:
         - name: window
           in: query
-          schema: {type: string, enum: [1h, 24h, 7d], default: 1h}
+          schema: {type: string, enum: [1h, 24h, 7d, 30d], default: 1h}
       responses:
         '200':
-          description: Per-site requests, errors, CPU, RSS and disk
+          description: Per-site requests, errors, avg/p95/max latency, CPU, RSS and disk
           content:
             application/json:
               schema:
@@ -2242,9 +2242,10 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {type: object, required: [path], properties: {path: {type: string}}}
+            schema: {type: object, required: [path], properties: {path: {type: string, description: 'Зарезервированный дамп: .sql-файл из /var/lib/base200/backups'}}}
       responses:
         '200': {description: Restored}
+        '400': {description: Path outside /var/lib/base200/backups or not .sql}
   /api/v1/sites/{id}/databases:
     parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
     get:
@@ -2287,6 +2288,83 @@ paths:
                         name: {type: string}
                         bytes: {type: integer, format: int64}
                         error: {type: string}
+  /api/v1/sites/{id}/usage/series:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: Latency and request series of one site (zero-filled buckets)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: window
+          in: query
+          schema: {type: string, enum: [1h, 24h, 7d, 30d], default: 24h}
+      responses:
+        '200':
+          description: Chart points (minutes for 1h, hours for longer windows) plus window totals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  site_id: {type: integer, format: int64}
+                  window: {type: string}
+                  collector: {type: boolean}
+                  summary:
+                    type: object
+                    properties:
+                      requests: {type: integer, format: int64}
+                      errors_4xx: {type: integer, format: int64}
+                      errors_5xx: {type: integer, format: int64}
+                      bytes: {type: integer, format: int64}
+                      avg_ms: {type: number}
+                      p95_ms: {type: number}
+                      max_ms: {type: number}
+                      upstream_avg_ms: {type: number}
+                  points:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        time: {type: string, format: date-time}
+                        requests: {type: integer, format: int64}
+                        errors_4xx: {type: integer, format: int64}
+                        errors_5xx: {type: integer, format: int64}
+                        bytes: {type: integer, format: int64}
+                        avg_ms: {type: number}
+                        p95_ms: {type: number}
+                        max_ms: {type: number}
+                        upstream_avg_ms: {type: number}
+  /api/v1/sites/{id}/usage/paths:
+    parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: Slowest request paths of one site over a window (hourly buckets, top-100 per hour)
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: window, in: query, schema: {type: string, enum: [1h, 24h, 7d, 30d], default: 24h}}
+        - {name: min_requests, in: query, schema: {type: integer, minimum: 1, default: 1}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Paths ordered by average latency (avg_ms desc)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  site_id: {type: integer, format: int64}
+                  window: {type: string}
+                  paths:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path: {type: string}
+                        requests: {type: integer, format: int64}
+                        errors_5xx: {type: integer, format: int64}
+                        bytes: {type: integer, format: int64}
+                        avg_ms: {type: number}
+                        p95_ms: {type: number}
+                        max_ms: {type: number}
+                        upstream_avg_ms: {type: number}
   /api/v1/sites/{id}/basic-auth:
     parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
     get:

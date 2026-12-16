@@ -3,9 +3,11 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"text/tabwriter"
 
+	"github.com/dmitrymenshikov/base200/internal/api"
 	"github.com/spf13/cobra"
 )
 
@@ -199,7 +201,77 @@ func dbCmd() *cobra.Command {
 			return c.DeleteDatabase(id)
 		},
 	})
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "dump <name|id>",
+		Short: "Write a SQL dump into /var/lib/base200/backups",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			c, err := apiClient()
+			if err != nil {
+				return err
+			}
+			id, name, err := findDatabase(c, args[0])
+			if err != nil {
+				return err
+			}
+			path, err := c.DumpDatabase(id)
+			if err != nil {
+				return err
+			}
+			return emit(map[string]string{"database": name, "path": path}, func() {
+				fmt.Printf("Dump of %s written: %s\n", name, path)
+			})
+		},
+	})
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "restore <name|id> <dump.sql>",
+		Short: "Restore a SQL dump from /var/lib/base200/backups into a database",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			c, err := apiClient()
+			if err != nil {
+				return err
+			}
+			id, name, err := findDatabase(c, args[0])
+			if err != nil {
+				return err
+			}
+			path := args[1]
+			if abs, err := filepath.Abs(path); err == nil {
+				path = abs
+			}
+			if err := c.RestoreDatabase(id, path); err != nil {
+				return err
+			}
+			return emit(map[string]string{"database": name, "path": path, "status": "restored"}, func() {
+				fmt.Printf("Restored %s from %s\n", name, path)
+			})
+		},
+	})
 	return cmd
+}
+
+// findDatabase resolves a database by name or numeric id so both forms work.
+func findDatabase(c *api.Client, ref string) (int64, string, error) {
+	list, err := c.ListDatabases()
+	if err != nil {
+		return 0, "", err
+	}
+	for _, db := range list {
+		if db.Name == ref {
+			return db.ID, db.Name, nil
+		}
+	}
+	if id, err := strconv.ParseInt(ref, 10, 64); err == nil {
+		for _, db := range list {
+			if db.ID == id {
+				return db.ID, db.Name, nil
+			}
+		}
+	}
+	return 0, "", fmt.Errorf("database %q not found", ref)
 }
 
 func tokenCmd() *cobra.Command {

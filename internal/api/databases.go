@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dmitrymenshikov/base200/internal/auth"
+	"github.com/dmitrymenshikov/base200/internal/helper"
 	"github.com/dmitrymenshikov/base200/internal/store"
 )
 
@@ -550,6 +551,10 @@ func (s *Server) restoreDatabase(w http.ResponseWriter, r *http.Request) {
 		Path string `json:"path"`
 	}
 	if err := jsonDecode(w, r, &req); err != nil {
+		return
+	}
+	if err := helper.ValidateDBDumpPath(req.Path); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
 	if err := s.helper.DatabaseRestore(db.Name, db.Engine, req.Path); err != nil {
