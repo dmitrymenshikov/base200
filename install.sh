@@ -1620,6 +1620,9 @@ server {
 EOF
   fi
 
+  # macOS AppleDouble/DS_Store junk from older source deployments must not stay
+  # in the webroot (copies overwrite files but never remove stale entries).
+  find "$WEB_ROOT" \( -name '._*' -o -name '.DS_Store' \) -type f -delete 2>/dev/null || true
   # Web code stays root-owned (base200 may only read it); only var/ and
   # .env.local are writable/readable by the panel service. This prevents a
   # compromised panel process from planting symlinks that a later root update

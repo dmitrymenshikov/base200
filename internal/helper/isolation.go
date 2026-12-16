@@ -100,6 +100,47 @@ func createHostingUser(username, home string) error {
 	return nil
 }
 
+// hardenSitePoolPermissions tightens FPM pool configs left by older versions.
+// Site pools contain decoded DB_* credentials and were root:www-data 0640;
+// nginx/site processes must not be able to read them, so every helper start
+// ensures root:root 0600 for base200-*.conf except the panel pool.
+func hardenSitePoolPermissions() error {
+	return hardenSitePoolGlob("/etc/php/*/fpm/pool.d/base200-*.conf")
+}
+
+func hardenSitePoolGlob(pattern string) error {
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, p := range matches {
+		if filepath.Base(p) == "base200-panel.conf" {
+			continue
+		}
+		st, err := os.Lstat(p)
+		if err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
+		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			errs = append(errs, fmt.Sprintf("pool config %s is not a regular file", p))
+			continue
+		}
+		if err := os.Chown(p, 0, 0); err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
+		if err := os.Chmod(p, 0o600); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("harden site pool permissions: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
 // migrateHostingIsolation is a one-time idempotent upgrade for installs that
 // already created hosting accounts in the shared sftpusers/www-data groups.
 // It gives every account a private primary group, moves site trees to that

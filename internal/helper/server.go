@@ -62,6 +62,9 @@ func (s *Server) Serve() error {
 	if err := s.migrateHostingIsolation(); err != nil {
 		s.log.Warn("hosting isolation migration", "error", err)
 	}
+	if err := hardenSitePoolPermissions(); err != nil {
+		s.log.Warn("hardening site pool permissions", "error", err)
+	}
 	s.log.Info("helper listening", "socket", s.socketPath, "allowed_uid", s.uid)
 	for {
 		conn, err := ln.Accept()
