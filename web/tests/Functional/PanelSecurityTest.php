@@ -46,4 +46,25 @@ final class PanelSecurityTest extends WebTestCase
         $this->client->request('GET', '/2fa');
         self::assertResponseStatusCodeSame(404);
     }
+
+    public function testThemeToggleIsStoredPerUser(): void
+    {
+        $this->client->request('POST', '/login', ['username' => 'admin', 'password' => 'secret']);
+        $this->client->followRedirect();
+        $this->client->request('GET', '/');
+        $initial = (string) $this->client->getCrawler()->filter('html')->attr('data-theme');
+        self::assertContains($initial, ['dark', 'light']);
+        $next = 'dark' === $initial ? 'light' : 'dark';
+        $token = $this->client->getCrawler()->filter('form.theme-toggle input[name="_theme_token"]')->attr('value');
+        self::assertNotEmpty($token);
+
+        $this->client->request('POST', '/theme', [
+            '_theme_token' => $token,
+            'theme' => $next,
+            'return_to' => '/',
+        ]);
+        self::assertResponseRedirects('/');
+        $this->client->request('GET', '/');
+        self::assertSelectorExists('html[data-theme="'.$next.'"]');
+    }
 }

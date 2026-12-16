@@ -1,0 +1,72 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">Основные параметры</h2><span class="card__sub">домен, пути и владелец</span></div>
+    <div class="card__body">
+      <form method="post" class="form" action="{{ path('panel_site_settings', {id: siteId, tab: 'main'}) }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+        <div class="field">
+          <label class="label" for="s-domain">Домен</label>
+          <input class="input input--locked" id="s-domain" type="text" value="{{ site.domain|default('') }}" readonly aria-readonly="true">
+          <div class="hint">Домен задаётся при создании сайта и не меняется.</div>
+        </div>
+        <div class="field">
+          <label class="label" for="s-aliases">Псевдонимы</label>
+          <input class="input" id="s-aliases" name="aliases"
+                 value="{{ site.aliases|default([]) is iterable ? site.aliases|default([])|join(', ') : site.aliases|default('') }}"
+                 placeholder="www.example.com, example.org">
+          <div class="hint">Дополнительные имена через запятую.</div>
+        </div>
+        <div class="field">
+          <label class="label" for="s-canonical">Основной хост (зеркало)</label>
+          <input class="input" id="s-canonical" name="canonical_host" value="{{ site.canonical_host|default('') }}" placeholder="{{ site.domain|default('example.com') }}">
+          <div class="hint">Остальные имена будут перенаправлять на него; пусто — основным считается домен.</div>
+        </div>
+        <div class="field">
+          <label class="label" for="s-index">Путь к исполняемому файлу</label>
+          <input class="input" id="s-index" name="custom_index" value="{{ site.custom_index|default('index.php') }}" placeholder="index.php">
+          <div class="hint">Относительно каталога public/.</div>
+        </div>
+        <div class="field">
+          <label class="label" for="s-preset">Шаблон nginx</label>
+          <select class="select" id="s-preset" name="preset_key">
+            {% for value, label in presetOptions %}
+              <option value="{{ value }}" {{ value == site.preset_key|default('') ? 'selected' }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% if is_granted('ROLE_ADMIN') and ownerOptions is not empty %}
+          {% set ownerIds = site.owner_ids|default([]) %}
+          {% set ownerId = ownerIds is iterable ? (ownerIds[0]|default(0)) : ownerIds %}
+          <div class="field">
+            <label class="label" for="s-owner">Владелец сайта</label>
+            <select class="select" id="s-owner" name="owner_ids">
+              {% for value, label in ownerOptions %}
+                <option value="{{ value }}" {{ (value ~ '') == (ownerId ~ '') ? 'selected' }}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        {% endif %}
+        <div class="field">
+          <input type="hidden" name="is_active" value="0">
+          <label class="check">
+            <input type="checkbox" name="is_active" value="1" {{ site.is_active|default(false) ? 'checked' }}>
+            <span>Сайт активен</span>
+          </label>
+          <div class="hint">Отключение снимает конфигурацию с nginx.</div>
+        </div>
+        <div class="form__actions">
+          <button class="btn btn--primary" type="submit" data-submit-button>Сохранить</button>
+        </div>
+      </form>
+      <div class="card__actions">
+        <form method="post" action="{{ path('panel_site_settings', {id: siteId, tab: 'main'}) }}" data-submit-state>
+          <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+          <input type="hidden" name="action" value="apply">
+          <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Пересобрать конфигурацию nginx по текущим данным сайта?">Пересобрать конфигурацию</button>
+        </form>
+      </div>
+    </div>
+  </div>
+{% endblock %}

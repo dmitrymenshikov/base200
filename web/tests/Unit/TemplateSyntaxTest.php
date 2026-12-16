@@ -18,7 +18,7 @@ final class TemplateSyntaxTest extends TestCase
         $root = \dirname(__DIR__, 2);
         $loader = new FilesystemLoader($root.'/templates');
         $twig = new Environment($loader, ['strict_variables' => true, 'cache' => false]);
-        foreach (['panel_sections', 'panel_version', 'panel_ratio', 'path', 'csrf_token', 'is_granted'] as $function) {
+        foreach (['panel_sections', 'panel_version', 'panel_ratio', 'panel_theme', 'path', 'csrf_token', 'is_granted'] as $function) {
             $twig->addFunction(new TwigFunction($function, static fn () => ''));
         }
         $twig->addFunction(new TwigFunction('panel_sysload', static fn () => [

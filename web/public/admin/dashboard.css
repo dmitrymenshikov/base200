@@ -139,7 +139,7 @@ body[data-screen="dashboard"] :focus-visible { outline: 2px solid var(--accent);
 .dash-tooltip {
   position: absolute; z-index: 3; top: 8px; min-width: 132px;
   padding: 9px 11px; border: 1px solid var(--line-hi); border-radius: 10px;
-  background: var(--surface-3); box-shadow: 0 8px 24px rgba(0, 0, 0, .38);
+  background: var(--surface-3); box-shadow: var(--shadow);
   pointer-events: none; font-size: 12px;
 }
 .dash-tooltip__time { margin-bottom: 6px; color: var(--ink-3); font: 12px var(--mono); }

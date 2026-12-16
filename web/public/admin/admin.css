@@ -28,6 +28,9 @@
   --info-bg: rgba(122, 184, 255, 0.10);
   --code-bg: #070809;
   --scrim: rgba(0, 0, 0, 0.65);
+  --topbar-bg: rgba(10, 11, 13, 0.92);
+  --shadow: 0 16px 40px rgba(0, 0, 0, .5);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, .6);
   --radius: 14px;
   --radius-sm: 9px;
   --control-h: 38px;
@@ -36,6 +39,76 @@
   --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --logo: 'Arial Black', 'Helvetica Neue', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Light theme: same token names, dark ink on soft surfaces. The login and
+   error pages have no data-theme attribute and follow the OS preference. */
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-2: #f7f9fc;
+  --surface-3: #eef2f7;
+  --line: #e2e8f0;
+  --line-2: #edf1f6;
+  --line-hi: #cbd5e1;
+  --ink: #111827;
+  --ink-2: #374151;
+  --ink-3: #64748b;
+  --ink-4: #7b8798;
+  --accent: #4d7c0f;
+  --accent-dk: #3f650b;
+  --accent-bg: rgba(77, 124, 15, 0.10);
+  --accent-line: rgba(77, 124, 15, 0.35);
+  --on-accent: #ffffff;
+  --ok: #0f7a4f;
+  --ok-bg: rgba(15, 122, 79, 0.10);
+  --warn: #a16207;
+  --warn-bg: rgba(161, 98, 7, 0.10);
+  --danger: #b91c1c;
+  --danger-bg: rgba(185, 28, 28, 0.10);
+  --info: #1d4ed8;
+  --info-bg: rgba(29, 78, 216, 0.10);
+  --code-bg: #f1f5f9;
+  --scrim: rgba(15, 23, 42, 0.35);
+  --topbar-bg: rgba(255, 255, 255, 0.92);
+  --shadow: 0 16px 40px rgba(15, 23, 42, .16);
+  --shadow-lg: 0 24px 60px rgba(15, 23, 42, .2);
+}
+html[data-theme="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) {
+    color-scheme: light;
+    --bg: #f4f6f9;
+    --surface: #ffffff;
+    --surface-2: #f7f9fc;
+    --surface-3: #eef2f7;
+    --line: #e2e8f0;
+    --line-2: #edf1f6;
+    --line-hi: #cbd5e1;
+    --ink: #111827;
+    --ink-2: #374151;
+    --ink-3: #64748b;
+    --ink-4: #7b8798;
+    --accent: #4d7c0f;
+    --accent-dk: #3f650b;
+    --accent-bg: rgba(77, 124, 15, 0.10);
+    --accent-line: rgba(77, 124, 15, 0.35);
+    --on-accent: #ffffff;
+    --ok: #0f7a4f;
+    --ok-bg: rgba(15, 122, 79, 0.10);
+    --warn: #a16207;
+    --warn-bg: rgba(161, 98, 7, 0.10);
+    --danger: #b91c1c;
+    --danger-bg: rgba(185, 28, 28, 0.10);
+    --info: #1d4ed8;
+    --info-bg: rgba(29, 78, 216, 0.10);
+    --code-bg: #f1f5f9;
+    --scrim: rgba(15, 23, 42, 0.35);
+    --topbar-bg: rgba(255, 255, 255, 0.92);
+    --shadow: 0 16px 40px rgba(15, 23, 42, .16);
+    --shadow-lg: 0 24px 60px rgba(15, 23, 42, .2);
+  }
 }
 
 * { box-sizing: border-box; }
@@ -114,7 +187,7 @@ svg { display: block; }
 .adm__topbar {
   position: sticky; top: 0; z-index: 5; height: var(--topbar-h);
   display: flex; align-items: center; gap: 14px; padding: 0 28px;
-  border-bottom: 1px solid var(--line); background: rgba(10, 11, 13, 0.92);
+  border-bottom: 1px solid var(--line); background: var(--topbar-bg);
   backdrop-filter: blur(10px);
 }
 .adm__crumb { font-size: 13px; color: var(--ink-2); }
@@ -139,7 +212,7 @@ svg { display: block; }
 .sysload__pop {
   position: absolute; top: calc(100% + 10px); right: 0; z-index: 30;
   width: 320px; padding: 12px; border: 1px solid var(--line-hi); border-radius: 12px;
-  background: var(--surface); box-shadow: 0 16px 40px rgba(0, 0, 0, .5);
+  background: var(--surface); box-shadow: var(--shadow);
   opacity: 0; visibility: hidden; transform: translateY(-4px);
   transition: opacity .12s ease, transform .12s ease, visibility .12s;
 }
@@ -153,6 +226,8 @@ svg { display: block; }
 .sysload__legend b { color: var(--ink); font-family: var(--mono); }
 
 .adm__burger { display: inline-flex; }
+.theme-toggle { display: inline-flex; margin: 0; }
+.theme-toggle .btn { color: var(--ink-2); }
 /* Desktop collapse: the same burger hides the rail and gives the content the
    full width; the state survives navigation and is restored on the next visit. */
 @media (min-width: 901px) {
@@ -425,6 +500,38 @@ svg { display: block; }
 .detail-card { margin-bottom: 0; }
 .detail-card .card__body { padding: 16px 20px; }
 .detail-card .card__actions { display: flex; gap: 8px; margin: 14px 0 0; }
+.card--link { display: flex; flex-direction: column; color: inherit; transition: border-color .15s ease, transform .15s ease; }
+.card--link:hover { color: inherit; border-color: var(--accent-line); }
+.card--link .card__head { flex: none; }
+.card--link .card__body { flex: 1; }
+.card--link .card__sub { color: var(--accent); }
+
+/* Tabbed site settings: vertical menu + one form per page. */
+.site-settings { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
+.site-settings__nav {
+  position: sticky; top: calc(var(--topbar-h) + 20px);
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+}
+.site-settings__group-title {
+  margin: 12px 10px 4px; color: var(--ink-4); font-size: 10px; font-weight: 700;
+  letter-spacing: .14em; text-transform: uppercase;
+}
+.site-settings__group-title:first-child { margin-top: 2px; }
+.site-settings__nav a {
+  display: block; padding: 8px 10px; border-radius: var(--radius-sm);
+  color: var(--ink-2); font-size: 13px; font-weight: 500;
+  transition: background .15s ease, color .15s ease;
+}
+.site-settings__nav a:hover { background: var(--surface-2); color: var(--ink); }
+.site-settings__nav a.is-active { background: var(--accent-bg); color: var(--accent); }
+.site-settings__content { min-width: 0; }
+@media (max-width: 900px) {
+  .site-settings { grid-template-columns: 1fr; }
+  .site-settings__nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .site-settings__group-title { flex: 1 0 100%; margin: 8px 4px 0; }
+  .site-settings__nav a { padding: 6px 10px; }
+}
 .related-list { display: flex; flex-direction: column; margin-bottom: 14px; }
 .related-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 0; border-bottom: 1px solid var(--line-2); font-size: 13px; }
 .related-row:last-child { border-bottom: 0; }
@@ -490,7 +597,7 @@ svg { display: block; }
   width: min(440px, calc(100% - 32px)); padding: 0;
   border: 1px solid var(--line-hi); border-radius: var(--radius);
   background: var(--surface); color: var(--ink);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+  box-shadow: var(--shadow-lg);
 }
 .confirm::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
 .confirm[open] { animation: confirm-in .18s ease-out; }

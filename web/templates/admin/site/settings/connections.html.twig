@@ -1,0 +1,37 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">Подключения</h2><span class="card__sub">Redis и RabbitMQ</span></div>
+    <div class="card__body">
+      {% if connections is not empty %}
+        {% for conn in connections %}
+          <div class="conn-item">
+            <div class="card__head"><h2 class="card__title">{{ conn.title|default(conn.service) }}</h2><span class="card__sub">{{ conn.service }}</span></div>
+            <div class="kv-row"><span class="u-muted">Адрес</span><code>{{ conn.host }}:{{ conn.port }}</code></div>
+            <div class="field">
+              <label class="label" for="conn-{{ conn.service }}-login">Логин</label>
+              <input class="input" id="conn-{{ conn.service }}-login" type="text" readonly value="{{ conn.username }}" autocomplete="off">
+            </div>
+            {% if conn.vhost|default('') is not empty %}
+              <div class="field">
+                <label class="label" for="conn-{{ conn.service }}-vhost">Vhost</label>
+                <input class="input" id="conn-{{ conn.service }}-vhost" type="text" readonly value="{{ conn.vhost }}" autocomplete="off">
+              </div>
+            {% endif %}
+            <div class="field">
+              <label class="label" for="conn-{{ conn.service }}-password">Пароль</label>
+              <div class="input-group">
+                <input class="input" id="conn-{{ conn.service }}-password" type="password" readonly value="{{ conn.password }}" autocomplete="off"{% if not conn.has_auth %} placeholder="пароль не задан"{% endif %}>
+                <button class="btn btn--sm" type="button" data-reveal-password="conn-{{ conn.service }}-password">Показать</button>
+              </div>
+              {% if not conn.has_auth %}<div class="hint">Пароль не задан — сервис принимает запросы без пароля (только loopback). Задайте пароль в разделе «Сервисы».</div>{% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty">Redis и RabbitMQ не установлены или остановлены. Установите сервис в разделе «Сервисы».</div>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}

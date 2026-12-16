@@ -2,7 +2,8 @@
    крупная типографика, тонкие границы, пилюлевидные контролы, сдержанный акцент.
    Блоки: title, breadcrumb, topbar_right, page_head, body, body_end. #}
 <!DOCTYPE html>
-<html lang="ru">
+{% set theme = panel_theme() %}
+<html lang="ru" data-theme="{{ theme }}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -26,6 +27,20 @@
         <div class="adm__topbar-right">
           {% block topbar_right %}
             {% if app.user %}
+              <form class="theme-toggle" method="post" action="{{ path('panel_theme') }}">
+                <input type="hidden" name="_theme_token" value="{{ csrf_token('theme') }}">
+                <input type="hidden" name="return_to" value="{{ app.request.requestUri }}">
+                <input type="hidden" name="theme" value="{{ theme == 'dark' ? 'light' : 'dark' }}">
+                <button class="btn btn--icon btn--ghost" type="submit"
+                        title="{{ theme == 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему' }}"
+                        aria-label="{{ theme == 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему' }}">
+                  {% if theme == 'dark' %}
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.5 4.5l1.6 1.6M17.9 17.9l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.5 19.5l1.6-1.6M17.9 6.1l1.6-1.6"/></svg>
+                  {% else %}
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></svg>
+                  {% endif %}
+                </button>
+              </form>
               {% set sysload = panel_sysload() %}
               <div class="sysload" data-sysload{% if not sysload.ok %} is-down{% endif %}>
                 <div class="sysload__item" tabindex="0" aria-label="Загрузка процессора">

@@ -34,7 +34,7 @@ final class WorkerController extends AbstractPanelController
             $this->addFlash('error', 'Не удалось создать воркер: '.$e->getMessage());
         }
 
-        return $this->redirectToRoute('panel_site_detail', ['id' => $siteId]);
+        return $this->redirectToRoute('panel_site_settings', ['id' => $siteId, 'tab' => 'workers']);
     }
 
     #[Route('/r/sites/{id}/workers/{worker}/{action}', name: 'panel_site_worker_action', methods: ['POST'], requirements: ['id' => '\d+', 'worker' => '\d+', 'action' => 'start|stop|restart'])]
@@ -50,7 +50,7 @@ final class WorkerController extends AbstractPanelController
             $this->addFlash('error', 'Не удалось управлять воркером: '.$e->getMessage());
         }
 
-        return $this->redirectToRoute('panel_site_detail', ['id' => $siteId]);
+        return $this->redirectToRoute('panel_site_settings', ['id' => $siteId, 'tab' => 'workers']);
     }
 
     #[Route('/r/sites/{id}/workers/{worker}/delete', name: 'panel_site_worker_delete', methods: ['POST'], requirements: ['id' => '\d+', 'worker' => '\d+'])]
@@ -65,7 +65,7 @@ final class WorkerController extends AbstractPanelController
             $this->addFlash('error', 'Не удалось удалить воркер: '.$e->getMessage());
         }
 
-        return $this->redirectToRoute('panel_site_detail', ['id' => $siteId]);
+        return $this->redirectToRoute('panel_site_settings', ['id' => $siteId, 'tab' => 'workers']);
     }
 
     private function requireCsrfToken(Request $request): void

@@ -1,0 +1,15 @@
+<form class="card" method="post" action="{{ path('panel_site_settings', {id: siteId, tab: tab}) }}" data-submit-state>
+  <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+  <div class="card__head">
+    <h2 class="card__title">{{ cardTitle }}</h2>
+    <span class="card__sub">{{ cardSub|default('') }}</span>
+  </div>
+  <div class="card__body">
+    <div class="feature-list">
+      {% include 'admin/site/settings/_feature_fields.html.twig' with {featureKeys: featureKeys} %}
+    </div>
+  </div>
+  <div class="card__body card__body--tight">
+    <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Сохранить</button>
+  </div>
+</form>

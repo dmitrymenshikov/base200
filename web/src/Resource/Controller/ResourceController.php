@@ -9,6 +9,7 @@ use App\Core\Exception\CoreApiException;
 use App\Core\OneTimeSecret;
 use App\Resource\AbstractPanelController;
 use App\Resource\ResourceRegistry;
+use App\Resource\SiteFeatures;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -20,77 +21,11 @@ use Symfony\Component\Routing\Attribute\Route;
 
 final class ResourceController extends AbstractPanelController
 {
-    /** The eleven features accepted by PUT /api/v1/sites/{id}/features. */
-    private const FEATURES = [
-        'gzip' => 'Gzip', 'brotli' => 'Brotli', 'cache' => 'Кэш',
-        'hotlink' => 'Защита от горячих ссылок', 'error_pages' => 'Страницы ошибок',
-        'ip_whitelist' => 'Разрешённые IP', 'ip_blacklist' => 'Запрещённые IP',
-        'rate_limit' => 'Ограничение частоты', 'basic_auth' => 'Basic Auth',
-        'redirect' => 'Перенаправления', 'maintenance' => 'Режим обслуживания',
-    ];
-
-    /** Short explanations shown in each feature's settings dialog. */
-    private const FEATURE_DESCRIPTIONS = [
-        'gzip' => 'Сжимает HTML, CSS, JS и JSON перед отправкой браузеру: страницы открываются быстрее и расходуют меньше трафика. Чем выше уровень сжатия, тем меньше файл, но больше нагрузка на CPU. Настройка min_length задаёт минимальный размер ответа в байтах, который стоит сжимать.',
-        'brotli' => 'Более современный алгоритм сжатия (от Google): обычно даёт файлы меньше, чем gzip. Требует модуля ngx_brotli в nginx и поддержки браузером; браузеры используют Brotli в основном по HTTPS. Если модуль не установлен, применение конфигурации завершится ошибкой.',
-        'cache' => 'Выставляет заголовок Expires: браузер и промежуточные кэши хранят статику указанное время и не запрашивают её заново. Примеры значений: 1h, 1d, 7d, 30d, 1y.',
-        'hotlink' => 'Защита от горячих ссылок: если запрос приходит с чужого домена, nginx возвращает 403. Здесь перечислены домены, которым можно брать файлы сайта; none — запросы вообще без заголовка Referer.',
-        'error_pages' => 'Включает собственные страницы ошибок: 404 → /404.html, ошибки 5xx → /50x.html из каталога сайта. Без этой опции nginx всё равно возвращает правильные коды 404/500, но показывает встроенную страницу nginx, а не вашу.',
-        'ip_whitelist' => 'Пускает на сайт только перечисленные IP-адреса и подсети, всем остальным возвращает 403. Удобно закрыть сайт или админку от внешнего доступа.',
-        'ip_blacklist' => 'Запрещает перечисленным IP-адресам и подсетям доступ к сайту; остальные адреса работают как обычно.',
-        'rate_limit' => 'Ограничивает частоту запросов с одного IP: не более 10 запросов в секунду плюс заданный burst. Защищает от наплыва запросов и простых DDoS-атак.',
-        'basic_auth' => 'Включает HTTP Basic Auth: пока не введёте логин и пароль, сайт не откроется. Данные хранятся в htpasswd; пароль нигде не показывается — оставьте поле пустым, чтобы не менять сохранённый.',
-        'redirect' => 'На все запросы сайта возвращает код перенаправления и адрес назначения. 301/308 — постоянный переход, 302/307 — временный. Для точечных правил используйте раздел «Перенаправления».',
-        'maintenance' => 'Временно закрывает сайт: на все запросы возвращается 503 Service Unavailable. Используйте во время обновлений, чтобы посетители видели заглушку вместо недостроенного сайта.',
-    ];
-
-    /**
-     * Per-feature settings shown in its popup. Keys/defaults mirror
-     * internal/sites/render.go::featureSnippet so the values map 1:1 to the
-     * generated nginx directives. Features with no entry have no extra fields.
-     */
-    private const FEATURE_SETTINGS = [
-        'gzip' => [
-            'level' => ['label' => 'Уровень сжатия (1–9)', 'default' => '6', 'type' => 'number', 'min' => 1, 'max' => 9],
-            'min_length' => ['label' => 'Минимальный размер ответа, байт', 'default' => '256', 'type' => 'number', 'min' => 0, 'max' => 1000000],
-        ],
-        'brotli' => [
-            'quality' => ['label' => 'Качество сжатия (1–11)', 'default' => '6', 'type' => 'number', 'min' => 1, 'max' => 11],
-        ],
-        'cache' => [
-            'expires' => ['label' => 'Срок кэширования', 'default' => '1d', 'placeholder' => '1d, 2h, 30m'],
-        ],
-        'hotlink' => [
-            'domains' => ['label' => 'Разрешённые домены', 'default' => 'localhost', 'placeholder' => 'example.com www.example.com'],
-        ],
-        'error_pages' => [
-            'not_found' => ['label' => 'Страница 404', 'default' => '/404.html', 'placeholder' => '/404.html'],
-            'server_error' => ['label' => 'Страница 5xx', 'default' => '/50x.html', 'placeholder' => '/50x.html'],
-        ],
-        'ip_whitelist' => [
-            'list' => ['label' => 'Разрешённые IP (через запятую)', 'default' => '127.0.0.1', 'placeholder' => '127.0.0.1, 10.0.0.0/8'],
-        ],
-        'ip_blacklist' => [
-            'list' => ['label' => 'Запрещённые IP (через запятую)', 'default' => '', 'placeholder' => '10.0.0.5'],
-        ],
-        'rate_limit' => [
-            'burst' => ['label' => 'Burst запросов', 'default' => '10', 'type' => 'number', 'min' => 1, 'max' => 1000],
-        ],
-        'basic_auth' => [
-            'user' => ['label' => 'Пользователь', 'default' => '', 'placeholder' => 'Имя пользователя'],
-            'password' => ['label' => 'Пароль', 'default' => '', 'type' => 'password', 'placeholder' => 'Оставьте пустым, чтобы не менять'],
-        ],
-        'redirect' => [
-            'code' => ['label' => 'Код ответа', 'default' => '301', 'type' => 'select',
-                'options' => ['301' => '301 — постоянно', '302' => '302 — временно', '307' => '307 — временно', '308' => '308 — постоянно']],
-            'url' => ['label' => 'Адрес назначения', 'default' => '/', 'placeholder' => '/'],
-        ],
-    ];
-
     public function __construct(
         CoreApi $core,
         private readonly ResourceRegistry $registry,
         private readonly OneTimeSecret $secrets,
+        private readonly SiteFeatures $siteFeatures,
     ) {
         parent::__construct($core);
     }
@@ -184,7 +119,7 @@ final class ResourceController extends AbstractPanelController
             'serviceJobsActive' => $this->hasActiveServiceJob($serviceJobs),
             'phpJobs' => 'php' === $section ? $this->phpJobs() : [],
             'toolJobs' => 'tools' === $section ? $this->toolJobs() : [],
-            'featureNames' => self::FEATURES,
+            'featureNames' => SiteFeatures::NAMES,
             'featureState' => $featureState,
             'oneTimeSecret' => $secret,
             'canCreate' => $canCreate,
@@ -228,17 +163,9 @@ final class ResourceController extends AbstractPanelController
             }
         }
 
-        $featuresResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/features');
-        $featureState = [];
-        $featureSettings = [];
-        foreach ($featuresResult['ok'] && \is_array($featuresResult['data']) ? $featuresResult['data'] : [] as $row) {
-            if (!\is_array($row) || !isset($row['feature'])) {
-                continue;
-            }
-            $name = (string) $row['feature'];
-            $featureState[$name] = !empty($row['enabled']);
-            $featureSettings[$name] = \is_array($row['settings'] ?? null) ? $row['settings'] : [];
-        }
+        $features = $this->siteFeatures->load($siteId, $this->operator()?->coreToken);
+        $featureState = $features['state'];
+        $featureSettings = $features['settings'];
 
         $list = fn (string $path): array => $this->listFromApi($path);
         $redirects = $list('/api/v1/sites/'.$siteId.'/redirects');
@@ -302,9 +229,9 @@ final class ResourceController extends AbstractPanelController
 
         $secret = $this->secrets->take($request);
         $workersResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/workers');
-        $workers = $workersResult['ok'] && \is_array($workersResult['data']) ? $workersResult['data'] : [];
-        $connectionsResult = $this->safeCall('GET', '/api/v1/services/connections');
-        $connections = $connectionsResult['ok'] && \is_array($connectionsResult['data']) ? $connectionsResult['data'] : [];
+        $workers = $workersResult['ok'] && \is_array($workersResult['data'])
+            ? array_values(array_filter($workersResult['data'], static fn ($row): bool => \is_array($row) && isset($row['name'])))
+            : [];
         $response = $this->render('admin/site/detail.html.twig', [
             'active' => 'sites',
             'site' => $loaded['data'],
@@ -314,11 +241,11 @@ final class ResourceController extends AbstractPanelController
             'databases' => $databases,
             'dbOptions' => $this->options('/api/v1/databases', 'id', ['name', 'engine']),
             'userOptions' => $this->options('/api/v1/users', 'id', 'username'),
-            'featureNames' => self::FEATURES,
+            'featureNames' => SiteFeatures::NAMES,
             'featureState' => $featureState,
             'featureSettings' => $featureSettings,
-            'featureSchemas' => self::FEATURE_SETTINGS,
-            'featureDescriptions' => self::FEATURE_DESCRIPTIONS,
+            'featureSchemas' => SiteFeatures::SETTINGS,
+            'featureDescriptions' => SiteFeatures::DESCRIPTIONS,
             // Ubuntu nginx has no ngx_brotli in the default build; show a
             // clear warning instead of letting the operator break the vhost.
             'brotliAvailable' => [] !== glob('/etc/nginx/modules-enabled/*brotli*'),
@@ -333,7 +260,6 @@ final class ResourceController extends AbstractPanelController
             'backups' => array_slice($backups, 0, 5),
             'backupStats' => $backupStats,
             'workers' => $workers,
-            'connections' => $connections,
             'error' => $loaded['ok'] ? null : $loaded['error'],
             'oneTimeSecret' => $secret,
         ]);
@@ -484,6 +410,10 @@ final class ResourceController extends AbstractPanelController
             throw $this->createNotFoundException('Unknown section');
         }
         $this->denyIfAdminOnly($definition);
+        // Site editing lives in the dedicated tabbed settings page.
+        if ('sites' === $section && ctype_digit($id)) {
+            return $this->redirectToRoute('panel_site_settings', ['id' => $id, 'tab' => 'main']);
+        }
         $this->requireCsrf($request, 'resource');
         $context = $this->contextParams($request);
         if (null !== $needParent = $this->missingParent($definition, $context)) {
@@ -1221,42 +1151,12 @@ final class ResourceController extends AbstractPanelController
 
     private function saveFeatures(int $siteId, Request $request): void
     {
-        $posted = $request->request->all('features');
-        $postedSettings = $request->request->all('settings');
-        // PUT replaces the whole feature map: keep settings we do not render
-        // (above all the Basic Auth password) so saving one popup cannot reset
-        // the others or break the core's "password >= 6 chars" validation.
-        $stored = [];
-        $current = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/features');
-        if ($current['ok'] && \is_array($current['data'])) {
-            foreach ($current['data'] as $row) {
-                if (\is_array($row) && isset($row['feature'])) {
-                    $stored[(string) $row['feature']] = \is_array($row['settings'] ?? null) ? $row['settings'] : [];
-                }
-            }
-        }
-
-        $features = [];
-        foreach (array_keys(self::FEATURES) as $name) {
-            // A partial form (e.g. the separate maintenance switch) only
-            // submits its own feature; keep every other one as it was.
-            if (!\array_key_exists($name, $posted)) {
-                continue;
-            }
-            $enabled = isset($posted[$name]) && '1' === (string) $posted[$name];
-            $settings = $stored[$name] ?? [];
-            unset($settings['enabled']);
-            foreach (self::FEATURE_SETTINGS[$name] ?? [] as $field => $spec) {
-                $sent = \is_array($postedSettings[$name] ?? null) ? ($postedSettings[$name][$field] ?? null) : null;
-                // An empty password field means "leave the stored password".
-                if ('password' === ($spec['type'] ?? '') && (null === $sent || '' === (string) $sent)) {
-                    continue;
-                }
-                $settings[$field] = null === $sent ? (string) ($spec['default'] ?? '') : (string) $sent;
-            }
-            $features[$name] = ['enabled' => $enabled ? '1' : '0'] + $settings;
-        }
-        $this->call('PUT', '/api/v1/sites/'.$siteId.'/features', ['features' => $features]);
+        $this->siteFeatures->save(
+            $siteId,
+            $this->operator()?->coreToken,
+            $request->request->all('features'),
+            $request->request->all('settings'),
+        );
         $this->addFlash('success', 'Возможности сайта сохранены');
     }
 

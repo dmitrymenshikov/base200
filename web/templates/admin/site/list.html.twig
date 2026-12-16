@@ -71,7 +71,7 @@
             <a class="btn btn--sm btn--primary" href="{{ path('panel_site_detail', {id: siteId}) }}">Открыть сайт</a>
             {% if definition.update|default(false) %}
               {% if is_granted('ROLE_ADMIN') %}
-              <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_edit', {section: 'sites', id: siteId}) }}">Изменить</a>
+              <a class="btn btn--sm btn--ghost" href="{{ path('panel_site_settings', {id: siteId, tab: 'main'}) }}">Настройки</a>
               {% endif %}
             {% endif %}
             {% if site.https_enabled|default(false) %}<span class="bd bd--ok">HTTPS</span>{% endif %}

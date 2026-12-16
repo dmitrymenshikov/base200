@@ -8,7 +8,9 @@ use App\Core\CoreApi;
 use App\Core\Exception\CoreApiException;
 use App\Security\Model\PanelUser;
 use App\Security\PanelUserProvider;
+use App\Security\Service\ThemePreference;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -40,6 +42,25 @@ final class PanelSecurityController extends AbstractController
     public function logout(): never
     {
         throw new \LogicException('This route is intercepted by the panel firewall logout handler.');
+    }
+
+    #[Route('/theme', name: 'panel_theme', methods: ['POST'])]
+    public function theme(Request $request, ThemePreference $theme): Response
+    {
+        if (!$this->isCsrfTokenValid('theme', (string) $request->request->get('_theme_token'))) {
+            throw $this->createAccessDeniedException('Invalid CSRF token');
+        }
+        $value = (string) $request->request->get('theme', 'dark');
+        // PdoSessionHandler holds a SQLite RESERVED lock for the whole session;
+        // release it before opening a second connection to panel.db.
+        $request->getSession()?->save();
+        $theme->set($value);
+        $returnTo = (string) $request->request->get('return_to', '/');
+        if ('' === $returnTo || !str_starts_with($returnTo, '/') || str_starts_with($returnTo, '//')) {
+            $returnTo = '/';
+        }
+
+        return new RedirectResponse($returnTo);
     }
 
     #[Route('/profile', name: 'panel_profile', methods: ['GET', 'POST'])]

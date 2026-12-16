@@ -42,10 +42,16 @@ final class SiteUiTest extends WebTestCase
             '/api/v1/sites/1/features' => [['feature' => 'gzip', 'enabled' => true, 'settings' => []]],
             '/api/v1/sites/1/redirects' => [],
             '/api/v1/sites/1/basic-auth' => [],
+            '/api/v1/sites/1/workers' => [],
             '/api/v1/sites/1' => $site,
             '/api/v1/sites' => [$site],
             '/api/v1/users' => [['id' => 1, 'username' => 'alice']],
             '/api/v1/databases' => [['id' => 2, 'name' => 'demo_db', 'engine' => 'mysql']],
+            '/api/v1/backend' => [],
+            '/api/v1/php/versions' => [['version' => '8.4', 'status' => 'active', 'installed' => true]],
+            '/api/v1/presets' => [['key' => 'symfony7', 'name' => 'Symfony 7', 'category' => 'php']],
+            '/api/v1/ssl/certificates' => [],
+            '/api/v1/services/connections' => [],
             '/api/v1/backups/policies' => [['id' => 3, 'site_ids' => [1]]],
             '/api/v1/backups' => [['id' => 9, 'policy_id' => 3, 'name' => 'nightly', 'status' => 'done', 'size_bytes' => 1024, 'created_at' => '2026-11-27T00:00:00Z']],
         ];
@@ -94,39 +100,102 @@ final class SiteUiTest extends WebTestCase
         $html = (string) $this->client->getResponse()->getContent();
         self::assertStringContainsString('Базы данных', $html);
         self::assertSelectorTextContains('body', 'demo_db');
-        self::assertSelectorTextContains('body', 'nightly');
-        self::assertSelectorTextContains('body', 'Возможности сайта');
+        self::assertSelectorTextContains('body', 'Архивов');
+        self::assertSelectorTextContains('body', 'Настройки сайта');
         self::assertSelectorTextContains('body', 'Перенаправления');
-        self::assertStringNotContainsString('>Применить</button>', (string) $this->client->getResponse()->getContent());
-        // Databases are a short summary plus a link to the databases section.
+        self::assertStringContainsString('/r/sites/1/settings/ssl', $html);
+        self::assertStringContainsString('/r/sites/1/settings/compression', $html);
+        self::assertStringNotContainsString('>Применить</button>', $html);
+        // Site cards are links, not inline forms.
+        self::assertStringNotContainsString('name="features[gzip]"', $html);
         self::assertStringNotContainsString('name="db_ids[]"', $html);
         self::assertStringContainsString('/r/databases', $html);
     }
 
-    public function testEachFeatureHasItsOwnSettingsDialog(): void
+    public function testEachFeatureHasItsOwnSettingsPage(): void
     {
-        StubCoreApi::$responses['/api/v1/sites/1/features'] = [
-            ['feature' => 'cache', 'enabled' => true, 'settings' => ['enabled' => '1', 'expires' => '2h']],
-            ['feature' => 'basic_auth', 'enabled' => true, 'settings' => ['enabled' => '1', 'user' => 'editor', 'password' => 'secret123']],
-        ];
-        $this->client->request('GET', '/r/sites/1');
+        $this->client->request('GET', '/r/sites/1/settings');
+        self::assertResponseRedirects('/r/sites/1/settings/main');
+
+        $this->client->request('GET', '/r/sites/1/settings/security');
         self::assertResponseIsSuccessful();
         $html = (string) $this->client->getResponse()->getContent();
-        self::assertStringContainsString('data-feature-open="cache"', $html);
-        self::assertStringContainsString('id="feature-dialog-cache"', $html);
-        self::assertStringContainsString('name="settings[cache][expires]"', $html);
-        self::assertStringContainsString('value="2h"', $html);
-        self::assertStringContainsString('name="settings[basic_auth][user]"', $html);
-        // Every feature now explains itself and exposes its real settings.
-        self::assertStringContainsString('Сжимает HTML, CSS, JS и JSON', $html);
-        self::assertStringContainsString('name="settings[gzip][level]"', $html);
-        self::assertStringContainsString('name="settings[brotli][quality]"', $html);
-        self::assertStringContainsString('name="settings[error_pages][not_found]"', $html);
-        // Maintenance is a standalone switch, not a checkbox among features.
-        self::assertStringNotContainsString('data-feature-open="maintenance"', $html);
-        self::assertStringContainsString('data-maintenance-toggle', $html);
-        // Stored passwords must never be echoed back into the form.
-        self::assertStringNotContainsString('secret123', $html);
+        self::assertStringContainsString('name="features[ip_whitelist]"', $html);
+        self::assertStringContainsString('name="features[rate_limit]"', $html);
+        self::assertStringNotContainsString('name="features[gzip]"', $html);
+
+        $this->client->request('GET', '/r/sites/1/settings/compression');
+        self::assertResponseIsSuccessful();
+        $html = (string) $this->client->getResponse()->getContent();
+        self::assertStringContainsString('name="compression"', $html);
+        self::assertStringContainsString('Сжатие ответов', $html);
+        self::assertStringNotContainsString('name="features[gzip]"', $html);
+
+        $this->client->request('GET', '/r/sites/1/settings/cache');
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('select[name="expires"]');
+
+        $this->client->request('GET', '/r/sites/1/settings/php');
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('select#f-php_version[name="php_version"]');
+
+        $this->client->request('GET', '/r/sites/1/settings/ssl');
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('input[name="https_redirect"]');
+
+        foreach (['main', 'redirects', 'errors', 'basic-auth', 'workers', 'connections', 'sftp'] as $tab) {
+            $this->client->request('GET', '/r/sites/1/settings/'.$tab);
+            self::assertResponseIsSuccessful();
+        }
+    }
+
+    public function testCompressionAndCacheSaveAsSeparateFeatures(): void
+    {
+        $this->client->request('GET', '/r/sites/1/settings/compression');
+        $token = $this->client->getCrawler()->filter('input[name="_token"]')->attr('value');
+        self::assertNotEmpty($token);
+
+        StubCoreApi::$calls = [];
+        $this->client->request('POST', '/r/sites/1/settings/compression', [
+            '_token' => $token,
+            'compression' => '1',
+        ]);
+        self::assertResponseRedirects();
+
+        $put = $this->lastFeaturesPut();
+        self::assertArrayHasKey('gzip', $put['features']);
+        self::assertSame('1', $put['features']['gzip']['enabled']);
+        self::assertSame('6', $put['features']['gzip']['level']);
+        self::assertSame('256', $put['features']['gzip']['min_length']);
+
+        $this->client->request('GET', '/r/sites/1/settings/cache');
+        $token = $this->client->getCrawler()->filter('input[name="_token"]')->attr('value');
+        StubCoreApi::$calls = [];
+        $this->client->request('POST', '/r/sites/1/settings/cache', [
+            '_token' => $token,
+            'cache' => '1',
+            'expires' => '7d',
+        ]);
+        self::assertResponseRedirects();
+
+        $put = $this->lastFeaturesPut();
+        self::assertSame(['cache'], array_keys($put['features']));
+        self::assertSame('1', $put['features']['cache']['enabled']);
+        self::assertSame('7d', $put['features']['cache']['expires']);
+    }
+
+    /** @return array<string, mixed> */
+    private function lastFeaturesPut(): array
+    {
+        $put = null;
+        foreach (StubCoreApi::$calls as $call) {
+            if ('PUT' === $call['method'] && '/api/v1/sites/1/features' === $call['path']) {
+                $put = $call['body'];
+            }
+        }
+        self::assertNotNull($put, 'features must be saved through the core API');
+
+        return $put;
     }
 
     public function testSavingFeaturesKeepsStoredBasicAuthPassword(): void

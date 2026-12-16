@@ -6,6 +6,7 @@ namespace App\Twig;
 
 use App\Dashboard\Service\MetricsSnapshot;
 use App\Resource\ResourceRegistry;
+use App\Security\Service\ThemePreference;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Twig\Extension\AbstractExtension;
 use Twig\TwigFilter;
@@ -18,6 +19,7 @@ final class PanelExtension extends AbstractExtension
         private readonly ResourceRegistry $registry,
         private readonly AuthorizationCheckerInterface $auth,
         private readonly MetricsSnapshot $metrics,
+        private readonly ThemePreference $theme,
     ) {
     }
 
@@ -39,7 +41,13 @@ final class PanelExtension extends AbstractExtension
             new TwigFunction('panel_version', $this->version(...)),
             new TwigFunction('panel_sysload', $this->sysload(...)),
             new TwigFunction('panel_ratio', $this->ratio(...)),
+            new TwigFunction('panel_theme', $this->currentTheme(...)),
         ];
+    }
+
+    public function currentTheme(): string
+    {
+        return $this->theme->current();
     }
 
     /**

@@ -5,6 +5,14 @@
 {% set siteUrl = (site.https_enabled|default(false) ? 'https://' : 'http://') ~ domain %}
 {% set ownerIds = site.owner_ids|default([]) %}
 {% set owner = ownerIds is iterable ? (ownerIds[0]|default(null)) : null %}
+{% set gzipOn = featureState.gzip|default(false) %}
+{% set cacheOn = featureState.cache|default(false) %}
+{% set cacheExpires = featureSettings.cache.expires|default('1d') %}
+{% set activeProtection = [] %}
+{% if featureState.ip_whitelist|default(false) %}{% set activeProtection = activeProtection|merge(['IP whitelist']) %}{% endif %}
+{% if featureState.ip_blacklist|default(false) %}{% set activeProtection = activeProtection|merge(['IP blacklist']) %}{% endif %}
+{% if featureState.hotlink|default(false) %}{% set activeProtection = activeProtection|merge(['hotlink']) %}{% endif %}
+{% if featureState.rate_limit|default(false) %}{% set activeProtection = activeProtection|merge(['лимит запросов']) %}{% endif %}
 
 {% block title %}{{ domain }} — Сайт — Base200{% endblock %}
 {% block breadcrumb %}<span class="u-muted">Управление</span> <span class="adm__crumb-sep">/</span> <a href="{{ path('panel_resource_list', {section: 'sites'}) }}">Сайты</a> <span class="adm__crumb-sep">/</span> {{ domain }}{% endblock %}
@@ -22,15 +30,9 @@
       </p>
     </div>
     <div class="adm__page-actions">
-      <a class="btn btn--primary" href="{{ siteUrl }}" target="_blank" rel="noopener">{{ icons.action('external') }}Открыть сайт</a>
+      <a class="btn" href="{{ siteUrl }}" target="_blank" rel="noopener">{{ icons.action('external') }}Открыть сайт</a>
       <a class="btn" href="{{ path('panel_resource_list', {section: 'sites'}) }}">{{ icons.action('back') }}Все сайты</a>
-      {% if is_granted('ROLE_ADMIN') %}
-      <a class="btn" href="{{ path('panel_resource_edit', {section: 'sites', id: siteId}) }}">{{ icons.action('edit') }}Изменить</a>
-      {% endif %}
-      <form method="post" action="{{ path('panel_resource_action', {section: 'sites', id: siteId, action: 'ssl'}) }}" data-submit-state>
-        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-        <button class="btn" type="submit" data-submit-button data-confirm="Выпустить SSL-сертификат для сайта «{{ domain }}»?">{{ icons.action('ssl') }}Выпустить SSL</button>
-      </form>
+      <a class="btn btn--primary" href="{{ path('panel_site_settings', {id: siteId, tab: 'main'}) }}">{{ icons.action('edit') }}Настройки сайта</a>
       <form method="post" action="{{ path('panel_resource_action', {section: 'sites', id: siteId, action: 'maintenance'}) }}" data-submit-state
             data-confirm-title="{{ featureState.maintenance|default(false) ? 'Выключить режим обслуживания?' : 'Включить режим обслуживания?' }}"
             data-confirm="{{ featureState.maintenance|default(false) ? ('Сайт «' ~ domain ~ '» снова начнёт отвечать нормально. Продолжить?') : ('На время работ сайт «' ~ domain ~ '» будет отвечать 503 Service Unavailable. Продолжить?') }}">
@@ -83,7 +85,7 @@
             <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
             <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Пересобрать конфигурацию nginx по текущим данным сайта?">{{ icons.action('restart') }}Пересобрать конфигурацию</button>
           </form>
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_site_logs', {id: siteId, file: 'access'}) }}">Журналы</a>
+          <a class="btn btn--sm btn--ghost" href="{{ path('panel_site_settings', {id: siteId, tab: 'main'}) }}">Изменить основные</a>
         </div>
       </div>
     </section>
@@ -125,49 +127,31 @@
   </div>
 
   <div class="card-grid">
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">SSL и HTTPS</h2></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'ssl'}) }}">
+      <div class="card__head"><h2 class="card__title">SSL и HTTPS</h2><span class="card__sub">настроить →</span></div>
       <div class="card__body">
         {% if certificate is not null %}
           <div class="kv-row"><span class="u-muted">Сертификат</span><span class="bd bd--{{ certificate.status|default('') == 'active' ? 'ok' : 'muted' }}">{{ certificate.status|default('—')|b200_status }}</span></div>
-          <div class="kv-row"><span class="u-muted">Домены</span><span>{{ certificate.domains is iterable ? certificate.domains|join(', ') : certificate.domains|default(domain) }}</span></div>
           <div class="kv-row"><span class="u-muted">Истекает</span><span>{{ certificate.expires_at|default('—')|b200_date }}</span></div>
         {% else %}
           <div class="empty">Сертификат ещё не выпущен: сайт работает по HTTP.</div>
         {% endif %}
         <div class="kv-row"><span class="u-muted">HTTP → HTTPS</span><span>{{ site.https_redirect|default(false) ? 'включено' : 'выключено' }}</span></div>
         <div class="kv-row"><span class="u-muted">HTTP/2</span><span>{{ site.http2|default(false) ? 'включён' : 'выключен' }}</span></div>
-        <div class="card__actions">
-          <form method="post" action="{{ path('panel_resource_action', {section: 'sites', id: siteId, action: 'ssl'}) }}" data-submit-state>
-            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-            <button class="btn btn--sm btn--primary" type="submit" data-submit-button data-confirm="Выпустить SSL-сертификат Let’s Encrypt для «{{ domain }}»?">{{ icons.action('ssl') }}Выпустить SSL</button>
-          </form>
-          {% if is_granted('ROLE_ADMIN') %}
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_edit', {section: 'sites', id: siteId}) }}">Настроить HTTPS</a>
-          {% endif %}
-        </div>
       </div>
-    </section>
+    </a>
 
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">PHP</h2><span class="card__sub">версия и модули</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'php'}) }}">
+      <div class="card__head"><h2 class="card__title">PHP</h2><span class="card__sub">настроить →</span></div>
       <div class="card__body">
         <div class="kv-row"><span class="u-muted">Версия</span><strong>{{ site.php_version|default('—') }}</strong></div>
         <div class="kv-row"><span class="u-muted">Отдельный FPM-пул</span><span>да, изолированные настройки</span></div>
-        <div class="hint">Устанавливать версии, включать модули и менять версию сайта может администратор.</div>
-        <div class="card__actions">
-          {% if is_granted('ROLE_ADMIN') %}
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_edit', {section: 'sites', id: siteId}) }}">Сменить версию</a>
-          {% endif %}
-          {% if is_granted('ROLE_ADMIN') and site.php_version|default('') != '' %}
-            <a class="btn btn--sm btn--ghost" href="{{ path('panel_php_version', {version: site.php_version}) }}">Модули PHP</a>
-          {% endif %}
-        </div>
+        <div class="hint">Версия сайта и модули PHP настраиваются на вкладке PHP.</div>
       </div>
-    </section>
+    </a>
 
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">Базы данных</h2><span class="card__sub">Привязано: {{ boundDbIds|length }}</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_resource_list', {section: 'databases', site: siteId}) }}">
+      <div class="card__head"><h2 class="card__title">Базы данных</h2><span class="card__sub">Привязано: {{ boundDbIds|length }} · открыть →</span></div>
       <div class="card__body">
         {% if boundDbIds is not empty %}
           <div class="related-list">
@@ -180,237 +164,93 @@
             {% endfor %}
           </div>
         {% else %}<div class="empty">К сайту не привязано ни одной базы данных.</div>{% endif %}
-        <div class="card__actions">
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'databases', site: siteId}) }}">Управлять базами</a>
-        </div>
       </div>
-    </section>
+    </a>
 
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">Воркеры</h2><span class="card__sub">фоновые процессы сайта</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'workers'}) }}">
+      <div class="card__head"><h2 class="card__title">Воркеры</h2><span class="card__sub">настроить →</span></div>
       <div class="card__body">
-        <div class="hint">Воркер запускается от UNIX-пользователя владельца сайта в каталоге сайта и перезапускается при падении. Например: <code>php artisan queue:work</code> или <code>php bin/console messenger:consume async</code>. До 10 воркеров на сайт.</div>
+        <div class="kv-row"><span class="u-muted">Воркеров</span><strong>{{ workers|length }}</strong></div>
         {% if workers is not empty %}
-          {% for worker in workers %}
-            <div class="worker-item">
-              <div class="worker-item__head">
-                <span class="worker-item__name">{{ worker.name }}</span>
-                {% if worker.active %}
-                  <span class="bd bd--ok">активен</span>
-                {% elseif worker.status == 'failed' %}
-                  <span class="bd bd--dn">ошибка</span>
-                {% else %}
-                  <span class="bd bd--muted">остановлен</span>
-                {% endif %}
-              </div>
-              <code class="worker-item__command">{{ worker.command }}</code>
-              <div class="worker-item__actions">
-                {% if worker.active %}
-                  <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'restart'}) }}" data-submit-state>
-                    <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-                    <button class="btn btn--sm btn--ghost" type="submit" data-submit-button>Перезапустить</button>
-                  </form>
-                  <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'stop'}) }}" data-submit-state>
-                    <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-                    <button class="btn btn--sm btn--ghost" type="submit" data-submit-button>Остановить</button>
-                  </form>
-                {% else %}
-                  <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'start'}) }}" data-submit-state>
-                    <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-                    <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Запустить</button>
-                  </form>
-                {% endif %}
-                <form class="inline-form" method="post" action="{{ path('panel_site_worker_delete', {id: siteId, worker: worker.id}) }}" data-submit-state>
-                  <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-                  <button class="btn btn--sm btn--danger" type="submit" data-submit-button data-confirm="Удалить воркер «{{ worker.name }}»?">Удалить</button>
-                </form>
-              </div>
-            </div>
-          {% endfor %}
-        {% else %}
-          <div class="empty">Воркеров пока нет.</div>
-        {% endif %}
-        <form class="detail-form" method="post" action="{{ path('panel_site_worker_create', {id: siteId}) }}" data-submit-state>
-          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-          <div class="field">
-            <label class="label" for="worker-name">Имя воркера</label>
-            <input class="input" id="worker-name" name="name" pattern="[a-z0-9][a-z0-9-]{0,23}" placeholder="queue" required>
+          <div class="related-list">
+            {% for worker in workers|slice(0, 3) %}
+              <div class="related-row"><span class="related-row__title">{{ worker.name }}</span><span class="bd bd--{{ worker.active ? 'ok' : 'muted' }}">{{ worker.active ? 'активен' : 'остановлен' }}</span></div>
+            {% endfor %}
           </div>
-          <div class="field">
-            <label class="label" for="worker-command">Команда</label>
-            <input class="input" id="worker-command" name="command" placeholder="php artisan queue:work --sleep=3 --tries=3" required>
-          </div>
-          <div class="card__actions">
-            <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Создать воркер</button>
-          </div>
-        </form>
+        {% else %}<div class="empty">Воркеров пока нет.</div>{% endif %}
       </div>
-    </section>
+    </a>
 
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">Подключения</h2><span class="card__sub">Redis и RabbitMQ</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'connections'}) }}">
+      <div class="card__head"><h2 class="card__title">Подключения</h2><span class="card__sub">открыть →</span></div>
       <div class="card__body">
-        {% if connections is not empty %}
-          {% for conn in connections %}
-            <div class="conn-item">
-              <div class="card__head"><h2 class="card__title">{{ conn.title|default(conn.service) }}</h2><span class="card__sub">{{ conn.service }}</span></div>
-              <div class="kv-row"><span class="u-muted">Адрес</span><code>{{ conn.host }}:{{ conn.port }}</code></div>
-              <div class="field">
-                <label class="label" for="conn-{{ conn.service }}-login">Логин</label>
-                <input class="input" id="conn-{{ conn.service }}-login" type="text" readonly value="{{ conn.username }}" autocomplete="off">
-              </div>
-              {% if conn.vhost|default('') is not empty %}
-                <div class="field">
-                  <label class="label" for="conn-{{ conn.service }}-vhost">Vhost</label>
-                  <input class="input" id="conn-{{ conn.service }}-vhost" type="text" readonly value="{{ conn.vhost }}" autocomplete="off">
-                </div>
-              {% endif %}
-              <div class="field">
-                <label class="label" for="conn-{{ conn.service }}-password">Пароль</label>
-                <div class="input-group">
-                  <input class="input" id="conn-{{ conn.service }}-password" type="password" readonly value="{{ conn.password }}" autocomplete="off"{% if not conn.has_auth %} placeholder="пароль не задан"{% endif %}>
-                  <button class="btn btn--sm" type="button" data-reveal-password="conn-{{ conn.service }}-password">Показать</button>
-                </div>
-                {% if not conn.has_auth %}<div class="hint">Пароль не задан — сервис принимает запросы без пароля (только loopback). Задайте пароль в разделе «Сервисы».</div>{% endif %}
-              </div>
-            </div>
-          {% endfor %}
-        {% else %}
-          <div class="empty">Redis и RabbitMQ не установлены или остановлены. Установите сервис в разделе «Сервисы».</div>
-        {% endif %}
+        <div class="hint">Redis и RabbitMQ: адреса, логины, пароли и vhost для подключения сайта.</div>
       </div>
-    </section>
+    </a>
 
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">Basic Auth</h2><span class="card__sub">Пользователей: {{ basicAuth|length }}</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'basic-auth'}) }}">
+      <div class="card__head"><h2 class="card__title">Basic Auth</h2><span class="card__sub">настроить →</span></div>
       <div class="card__body">
-        <form method="post" action="{{ path('panel_resource_action', {section: 'features', id: siteId, action: 'save'}) }}" data-submit-state>
-          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-          <input type="hidden" name="site" value="{{ siteId }}">
-          <label class="check">
-            <input type="hidden" name="features[basic_auth]" value="0">
-            <input type="checkbox" name="features[basic_auth]" value="1" {{ featureState.basic_auth|default(false) ? 'checked' }}> <span>Закрыть сайт паролем</span>
-          </label>
-          <details class="feature-help"><summary>Что это</summary><p>{{ featureDescriptions.basic_auth|default('') }}</p></details>
-          {% if basicAuth is not empty %}
-            <div class="related-list">
-              {% for row in basicAuth %}
-                <div class="related-row"><span class="related-row__title">{{ row.username|default('—') }}</span><span class="u-muted">{{ row.created_at|default('—')|b200_date }}</span></div>
-              {% endfor %}
-            </div>
-          {% else %}<div class="empty">Пользователей Basic Auth нет.</div>{% endif %}
-          <div class="card__actions">
-            <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Сохранить</button>
-          </div>
-        </form>
-        <div class="card__actions">
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'basic-auth', site: siteId}) }}">Управлять доступом</a>
-        </div>
+        <div class="kv-row"><span class="u-muted">Защита</span><span>{{ featureState.basic_auth|default(false) ? 'включена' : 'выключена' }}</span></div>
+        <div class="kv-row"><span class="u-muted">Пользователей</span><strong>{{ basicAuth|length }}</strong></div>
       </div>
-    </section>
+    </a>
 
-    {% include 'admin/site/_feature_card.html.twig' with {
-      featureKeys: ['gzip', 'brotli', 'cache'],
-      cardTitle: 'Производительность',
-      cardSub: 'сжатие и кэширование'
-    } %}
-
-    {% include 'admin/site/_feature_card.html.twig' with {
-      featureKeys: ['ip_whitelist', 'ip_blacklist', 'hotlink', 'rate_limit'],
-      cardTitle: 'Защита',
-      cardSub: 'IP-фильтры и ограничения'
-    } %}
-
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">Перенаправления</h2><span class="card__sub">правил: {{ redirects|length }}</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'compression'}) }}">
+      <div class="card__head"><h2 class="card__title">Производительность</h2><span class="card__sub">сжатие и кэш →</span></div>
       <div class="card__body">
-        <form method="post" action="{{ path('panel_resource_action', {section: 'features', id: siteId, action: 'save'}) }}" data-submit-state>
-          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-          <input type="hidden" name="site" value="{{ siteId }}">
-          <label class="check">
-            <input type="hidden" name="features[redirect]" value="0">
-            <input type="checkbox" name="features[redirect]" value="1" {{ featureState.redirect|default(false) ? 'checked' }}> <span>Перенаправлять весь сайт</span>
-          </label>
-          {% set redirectSettings = featureSettings.redirect|default({}) %}
-          <div class="feature-line__settings">
-            <label class="feature-line__field"><span class="label">Код</span>
-              <select class="select select--mini" name="settings[redirect][code]">
-                {% for value, option in {'301': '301 — постоянно', '302': '302 — временно', '307': '307 — временно', '308': '308 — постоянно'} %}
-                  <option value="{{ value }}" {{ (redirectSettings.code|default('301') ~ '') == value ? 'selected' }}>{{ option }}</option>
-                {% endfor %}
-              </select>
-            </label>
-            <label class="feature-line__field"><span class="label">Куда</span>
-              <input class="input input--mini" name="settings[redirect][url]" value="{{ redirectSettings.url|default('/') }}" placeholder="/">
-            </label>
-          </div>
-          {% if redirects is not empty %}
-            <div class="related-list">
-              {% for row in redirects %}
-                <div class="related-row">
-                  <span class="related-row__title">{{ row.source|default('—') }} → {{ row.target|default('—') }}</span>
-                  <span class="bd bd--muted">{{ row.code|default('301') }} · {{ row.enabled|default(false) ? 'вкл' : 'выкл' }}</span>
-                </div>
-              {% endfor %}
-            </div>
-          {% else %}<div class="empty">Точечных правил нет.</div>{% endif %}
-          <div class="card__actions">
-            <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Сохранить</button>
-          </div>
-        </form>
-        <div class="card__actions">
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'redirects', site: siteId}) }}">Управлять правилами</a>
-        </div>
+        <div class="kv-row"><span class="u-muted">Сжатие ответов</span><span>{{ gzipOn ? 'включено' : 'выключено' }}</span></div>
+        <div class="kv-row"><span class="u-muted">Кэш статики</span><span>{{ cacheOn ? 'включён, ' ~ cacheExpires : 'выключен' }}</span></div>
       </div>
-    </section>
+    </a>
 
-    {% include 'admin/site/_feature_card.html.twig' with {
-      featureKeys: ['error_pages'],
-      cardTitle: 'Страницы ошибок',
-      cardSub: '404 и 5xx из каталога сайта'
-    } %}
-
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">Доступ к файлам</h2><span class="card__sub">SFTP/SSH владельца</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'security'}) }}">
+      <div class="card__head"><h2 class="card__title">Защита</h2><span class="card__sub">IP-фильтры и ограничения →</span></div>
       <div class="card__body">
-        <div class="hint">
-          Файлы сайта лежат в домашнем каталоге владельца: все его сайты доступны по одному логину
-          (колонка «UNIX» в разделе «Пользователи»), каталог при входе — «Каталог» этого аккаунта.
-          Пароль и SSH-ключ меняются в карточке владельца.
-        </div>
-        <div class="card__actions">
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'users'}) }}">Открыть пользователей</a>
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'sftp'}) }}">SFTP-доступы</a>
-        </div>
+        <div class="kv-row"><span class="u-muted">Включено</span><span>{{ activeProtection is not empty ? activeProtection|join(', ') : 'выключено' }}</span></div>
       </div>
-    </section>
+    </a>
 
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">Cron</h2><span class="card__sub">задач: {{ cronJobs|length }}</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'redirects'}) }}">
+      <div class="card__head"><h2 class="card__title">Перенаправления</h2><span class="card__sub">правил: {{ redirects|length }} →</span></div>
+      <div class="card__body">
+        <div class="kv-row"><span class="u-muted">Редирект сайта</span><span>{{ featureState.redirect|default(false) ? 'включён' : 'выключен' }}</span></div>
+      </div>
+    </a>
+
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'errors'}) }}">
+      <div class="card__head"><h2 class="card__title">Страницы ошибок</h2><span class="card__sub">настроить →</span></div>
+      <div class="card__body">
+        <div class="kv-row"><span class="u-muted">Свои страницы 404/5xx</span><span>{{ featureState.error_pages|default(false) ? 'включены' : 'выключены' }}</span></div>
+      </div>
+    </a>
+
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'sftp'}) }}">
+      <div class="card__head"><h2 class="card__title">SFTP</h2><span class="card__sub">доступ к файлам →</span></div>
+      <div class="card__body">
+        <div class="hint">Доступ к файлам сайта по SFTP/SSH через владельца сайта.</div>
+      </div>
+    </a>
+
+    <a class="card detail-card card--link" href="{{ path('panel_resource_list', {section: 'cron', site: siteId}) }}">
+      <div class="card__head"><h2 class="card__title">Cron</h2><span class="card__sub">задач: {{ cronJobs|length }} →</span></div>
       <div class="card__body">
         {% if cronJobs is not empty %}
           <div class="related-list">
-            {% for row in cronJobs %}
+            {% for row in cronJobs|slice(0, 3) %}
               <div class="related-row"><span class="related-row__title"><code>{{ row.schedule|default('—') }}</code></span><span class="u-muted">{{ row.command|default('—') }}</span></div>
             {% endfor %}
           </div>
         {% else %}<div class="empty">Заданий по расписанию нет.</div>{% endif %}
-        <div class="card__actions">
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'cron'}) }}">Управлять Cron</a>
-        </div>
       </div>
-    </section>
+    </a>
 
-    <section class="card detail-card">
-      <div class="card__head"><h2 class="card__title">Журналы</h2><span class="card__sub">последние 300 строк</span></div>
+    <a class="card detail-card card--link" href="{{ path('panel_site_logs', {id: siteId, file: 'access'}) }}">
+      <div class="card__head"><h2 class="card__title">Журналы</h2><span class="card__sub">открыть →</span></div>
       <div class="card__body">
         <div class="kv-row"><span class="u-muted">Access</span><code>{{ logAccessPath|default('—') }}</code></div>
         <div class="kv-row"><span class="u-muted">Error</span><code>{{ logErrorPath|default('—') }}</code></div>
-        <div class="card__actions">
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_site_logs', {id: siteId, file: 'access'}) }}">Access-лог</a>
-          <a class="btn btn--sm btn--ghost" href="{{ path('panel_site_logs', {id: siteId, file: 'error'}) }}">Error-лог</a>
-        </div>
       </div>
-    </section>
+    </a>
   </div>
 {% endblock %}
