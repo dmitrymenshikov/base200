@@ -188,12 +188,15 @@ type Site struct {
 	// Per-site nginx log policy. LogRotate is hourly|daily|weekly, LogKeep is
 	// the number of rotated files, LogMaxMB is the size ceiling that triggers
 	// rotation early (0 = no ceiling).
-	LogRotate string   `json:"log_rotate"`
-	LogKeep   int      `json:"log_keep"`
-	LogMaxMB  int      `json:"log_max_mb"`
-	Warnings  []string `json:"warnings,omitempty"`
-	CreatedAt string   `json:"created_at"`
-	UpdatedAt string   `json:"updated_at"`
+	LogRotate string `json:"log_rotate"`
+	LogKeep   int    `json:"log_keep"`
+	LogMaxMB  int    `json:"log_max_mb"`
+	// UsageRetentionDays is the per-site metrics history horizon in days;
+	// 0 means the global default (siteusage.RetentionDays).
+	UsageRetentionDays int      `json:"usage_retention_days"`
+	Warnings           []string `json:"warnings,omitempty"`
+	CreatedAt          string   `json:"created_at"`
+	UpdatedAt          string   `json:"updated_at"`
 }
 
 func nowUTC() string { return time.Now().UTC().Format(time.RFC3339) }

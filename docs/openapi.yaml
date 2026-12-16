@@ -299,6 +299,7 @@ components:
         preset_key: {type: string}
         php_version: {type: string}
         is_active: {type: boolean}
+        usage_retention_days: {type: integer, minimum: 0, maximum: 365, description: "Days to keep hourly latency/path history; 0 = global default (30)"}
         custom_index: {type: string}
         directives: {type: string}
         config_path: {type: string}
@@ -340,6 +341,7 @@ components:
         preset_key: {type: string}
         php_version: {type: string}
         is_active: {type: boolean}
+        usage_retention_days: {type: integer, minimum: 0, maximum: 365, description: "Days to keep hourly latency/path history; 0 = global default (30)"}
         custom_index: {type: string}
         index_content: {type: string}
         directives: {type: string}

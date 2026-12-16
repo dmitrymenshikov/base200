@@ -157,6 +157,12 @@ final class SiteSettingsController extends AbstractPanelController
                         $changed['is_active'] = $active;
                     }
                 }
+                if ($request->request->has('usage_retention_days')) {
+                    $days = (int) $request->request->get('usage_retention_days');
+                    if ($days !== (int) ($site['usage_retention_days'] ?? 0)) {
+                        $changed['usage_retention_days'] = $days;
+                    }
+                }
                 if ($this->isGranted('ROLE_ADMIN') && $request->request->has('owner_ids')) {
                     $owner = (int) $request->request->get('owner_ids');
                     $owners = \is_array($site['owner_ids'] ?? null) ? array_map('intval', $site['owner_ids']) : [];

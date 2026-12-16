@@ -150,6 +150,7 @@ func main() {
 				out = append(out, siteusage.Site{
 					ID: site.ID, Name: site.Name, Domain: site.Domain,
 					Root: site.Root, Hosts: site.Aliases,
+					RetentionDays: site.UsageRetentionDays,
 				})
 			}
 			return out, nil

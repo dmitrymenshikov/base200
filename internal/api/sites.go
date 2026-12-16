@@ -33,21 +33,22 @@ type createSiteRequest struct {
 }
 
 type updateSiteRequest struct {
-	Domain        *string            `json:"domain"`
-	Aliases       *[]string          `json:"aliases"`
-	PresetKey     *string            `json:"preset_key"`
-	PHPVersion    *string            `json:"php_version"`
-	IsActive      *bool              `json:"is_active"`
-	CustomIndex   *string            `json:"custom_index"`
-	IndexContent  *string            `json:"index_content"`
-	Directives    *string            `json:"directives"`
-	PHPSettings   *map[string]string `json:"php_settings"`
-	OwnerIDs      *[]int64           `json:"owner_ids"`
-	CanonicalHost *string            `json:"canonical_host"`
-	HTTPSEnabled  *bool              `json:"https_enabled"`
-	HTTPSRedirect *bool              `json:"https_redirect"`
-	HTTP2         *bool              `json:"http2"`
-	EOLConfirmed  bool               `json:"eol_confirmed"`
+	Domain             *string            `json:"domain"`
+	Aliases            *[]string          `json:"aliases"`
+	PresetKey          *string            `json:"preset_key"`
+	PHPVersion         *string            `json:"php_version"`
+	IsActive           *bool              `json:"is_active"`
+	CustomIndex        *string            `json:"custom_index"`
+	IndexContent       *string            `json:"index_content"`
+	Directives         *string            `json:"directives"`
+	PHPSettings        *map[string]string `json:"php_settings"`
+	OwnerIDs           *[]int64           `json:"owner_ids"`
+	CanonicalHost      *string            `json:"canonical_host"`
+	HTTPSEnabled       *bool              `json:"https_enabled"`
+	HTTPSRedirect      *bool              `json:"https_redirect"`
+	HTTP2              *bool              `json:"http2"`
+	UsageRetentionDays *int               `json:"usage_retention_days"`
+	EOLConfirmed       bool               `json:"eol_confirmed"`
 }
 
 func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
@@ -674,6 +675,14 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.IsActive != nil {
 		site.IsActive = *req.IsActive
+	}
+	if req.UsageRetentionDays != nil {
+		days := *req.UsageRetentionDays
+		if days != 0 && (days < 1 || days > 365) {
+			writeError(w, http.StatusBadRequest, "bad_request", "usage_retention_days must be 0 (default) or 1..365")
+			return
+		}
+		site.UsageRetentionDays = days
 	}
 	if req.CustomIndex != nil {
 		if err := sites.ValidateIndexFile(*req.CustomIndex); err != nil {

@@ -41,7 +41,7 @@ func TestUsagePersistence(t *testing.T) {
 	if err := st.UpsertUsage(ctx, []siteusage.UsageRow{{SiteID: 2, Resolution: "hour", BucketStart: 3600, Buckets: bucket(20)}}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := st.LoadUsage(ctx, 0, 0)
+	rows, err := st.LoadUsage(ctx, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestUsagePersistence(t *testing.T) {
 	if err := st.PruneUsage(ctx, 7200, 7200); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ = st.LoadUsage(ctx, 0, 0)
+	rows, _ = st.LoadUsage(ctx, 0)
 	if len(rows) != 0 {
 		t.Fatalf("after prune rows = %+v", rows)
 	}

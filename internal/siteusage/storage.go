@@ -26,13 +26,16 @@ type Storage interface {
 	// ReplacePathHour rewrites all path rows of one site-hour in a transaction,
 	// so paths pushed out of the top-K do not linger.
 	ReplacePathHour(ctx context.Context, siteID, hourStart int64, rows []PathRow) error
-	// LoadUsage returns minute rows with bucket_start >= minutesSince and hour
-	// rows with bucket_start >= hoursSince (both unix seconds).
-	LoadUsage(ctx context.Context, minutesSince, hoursSince int64) ([]UsageRow, error)
+	// LoadUsage returns minute rows newer than minutesSince (unix seconds)
+	// plus all hourly rows; the collector filters hours by each site's
+	// retention.
+	LoadUsage(ctx context.Context, minutesSince int64) ([]UsageRow, error)
 	// QueryPaths aggregates hourly path rows from fromHour (unix seconds) and
 	// returns up to limit slowest paths with at least minRequests requests.
 	QueryPaths(ctx context.Context, siteID, fromHour, minRequests int64, limit int) ([]PathStat, error)
 	// PruneUsage deletes minute rows older than minutesBefore and hour/path
-	// rows older than hoursBefore (unix seconds).
+	// rows older than hoursBefore (global sweep, unix seconds).
 	PruneUsage(ctx context.Context, minutesBefore, hoursBefore int64) error
+	// PruneSiteUsage deletes hour/path rows of one site older than hoursBefore.
+	PruneSiteUsage(ctx context.Context, siteID, hoursBefore int64) error
 }

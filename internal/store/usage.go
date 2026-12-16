@@ -112,14 +112,14 @@ func (s *Store) ReplacePathHour(ctx context.Context, siteID, hourStart int64, ro
 	return tx.Commit()
 }
 
-// LoadUsage returns minute rows since minutesSince and hour rows since
-// hoursSince (both unix seconds).
-func (s *Store) LoadUsage(ctx context.Context, minutesSince, hoursSince int64) ([]siteusage.UsageRow, error) {
+// LoadUsage returns minute rows newer than minutesSince plus every hourly row;
+// the collector filters hours by each site's retention setting.
+func (s *Store) LoadUsage(ctx context.Context, minutesSince int64) ([]siteusage.UsageRow, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT site_id, resolution, bucket_start,
 		requests, errors_4xx, errors_5xx, bytes, duration_us, max_us, upstream_us, hits
 		FROM site_usage_buckets
-		WHERE (resolution = 'minute' AND bucket_start >= ?) OR (resolution = 'hour' AND bucket_start >= ?)`,
-		minutesSince, hoursSince)
+		WHERE (resolution = 'minute' AND bucket_start >= ?) OR resolution = 'hour'`,
+		minutesSince)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +190,18 @@ func (s *Store) PruneUsage(ctx context.Context, minutesBefore, hoursBefore int64
 		return err
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM site_path_usage WHERE bucket_start < ?`, hoursBefore); err != nil {
+		return err
+	}
+	return nil
+}
+
+// PruneSiteUsage applies one site's retention horizon to hourly buckets and
+// path rows.
+func (s *Store) PruneSiteUsage(ctx context.Context, siteID, hoursBefore int64) error {
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM site_usage_buckets WHERE site_id = ? AND resolution = 'hour' AND bucket_start < ?`, siteID, hoursBefore); err != nil {
+		return err
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM site_path_usage WHERE site_id = ? AND bucket_start < ?`, siteID, hoursBefore); err != nil {
 		return err
 	}
 	return nil

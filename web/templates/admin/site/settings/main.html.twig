@@ -49,6 +49,16 @@
           </div>
         {% endif %}
         <div class="field">
+          {% set retention = site.usage_retention_days|default(0) %}
+          <label class="label" for="s-retention">Хранение статистики</label>
+          <select class="select" id="s-retention" name="usage_retention_days">
+            {% for value, label in {0: 'По умолчанию (30 дней)', 7: '7 дней', 30: '30 дней', 90: '90 дней', 365: '365 дней'} %}
+              <option value="{{ value }}" {{ value == retention ? 'selected' }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <div class="hint">Сколько дней хранить график скорости загрузки и таблицу страниц; более старые данные удаляются.</div>
+        </div>
+        <div class="field">
           <input type="hidden" name="is_active" value="0">
           <label class="check">
             <input type="checkbox" name="is_active" value="1" {{ site.is_active|default(false) ? 'checked' }}>

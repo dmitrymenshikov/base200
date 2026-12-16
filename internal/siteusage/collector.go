@@ -47,22 +47,38 @@ var Windows = []string{WindowHour, WindowDay, WindowWeek, WindowMonth}
 
 // Site is the slice of a site record the collector needs.
 type Site struct {
-	ID     int64
-	Name   string
-	Domain string
-	Root   string
-	Hosts  []string
+	ID            int64
+	Name          string
+	Domain        string
+	Root          string
+	Hosts         []string
+	RetentionDays int // 0 = global default (RetentionDays)
 }
 
-// History retention: a flat 30-day horizon for all sites (a per-site switch
-// is a later step). Minute buckets are kept 48 hours, hourly buckets and
-// per-path hour aggregates — 30 days.
+// History retention: a flat 30-day default horizon; a site may override it
+// with its own usage_retention_days (1..365). Minute buckets are kept 48
+// hours for all sites, hourly buckets and per-path hour aggregates follow the
+// site horizon.
 const (
 	RetentionDays        = 30
+	MaxRetentionDays     = 365
 	MinuteRetentionHours = 48
-	hourRetentionSlots   = RetentionDays * 24
+	maxRetentionSlots    = MaxRetentionDays * 24
 	minuteRetentionSlots = MinuteRetentionHours * 60
+	hourRetentionSlots   = RetentionDays * 24
 )
+
+// retentionSlots turns a site's retention setting into hourly slots; 0 means
+// the global default and values above MaxRetentionDays are clamped.
+func retentionSlots(days int) int64 {
+	if days <= 0 {
+		days = RetentionDays
+	}
+	if days > MaxRetentionDays {
+		days = MaxRetentionDays
+	}
+	return int64(days) * 24
+}
 
 // Path aggregation caps: at most MaxPathsPerHour distinct paths per site-hour;
 // the rest folds into OtherPath so a crawler cannot grow the map unbounded.
@@ -822,8 +838,9 @@ func (c *Collector) prune() {
 		}
 	}
 	for siteID, bySlot := range c.hours {
+		slots := retentionSlots(c.siteBy[siteID].RetentionDays)
 		for slot := range bySlot {
-			if slot <= hour-hourRetentionSlots {
+			if slot <= hour-slots {
 				delete(bySlot, slot)
 			}
 		}

@@ -12,7 +12,7 @@ func (c *Collector) SetStorage(st Storage) {
 	}
 }
 
-// bootHistory loads the retained hourly buckets and the last hour of minute
+// bootHistory loads retained hourly buckets and the last hour of minute
 // buckets into memory so Stats and the chart survive a daemon restart. The
 // flush loop keeps the database in sync afterwards.
 func (c *Collector) bootHistory(ctx context.Context) {
@@ -21,10 +21,7 @@ func (c *Collector) bootHistory(ctx context.Context) {
 	}
 	now := time.Now()
 	curMin, curHour := now.Unix()/60, now.Unix()/3600
-	rows, err := c.storage.LoadUsage(ctx,
-		(curMin-60)*60,
-		(curHour-hourRetentionSlots)*3600,
-	)
+	rows, err := c.storage.LoadUsage(ctx, (curMin-60)*60)
 	if err != nil {
 		c.log.Warn("site usage: load history", "error", err)
 		return
@@ -32,7 +29,8 @@ func (c *Collector) bootHistory(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, row := range rows {
-		if _, known := c.siteBy[row.SiteID]; !known {
+		site, known := c.siteBy[row.SiteID]
+		if !known {
 			continue
 		}
 		switch row.Resolution {
@@ -43,7 +41,7 @@ func (c *Collector) bootHistory(ctx context.Context) {
 			}
 		case "hour":
 			slot := row.BucketStart / 3600
-			if slot > curHour-hourRetentionSlots {
+			if slot > curHour-retentionSlots(site.RetentionDays) && slot <= curHour {
 				c.addLocked(c.hours, row.SiteID, slot, row.Buckets)
 			}
 		}
@@ -120,7 +118,9 @@ func (c *Collector) flush(ctx context.Context) {
 	}
 }
 
-// pruneStorage trims persisted history to the retention horizon.
+// pruneStorage trims persisted history: minutes globally to 48 hours, hours
+// and paths per site to its configured horizon, plus a global sweep at the
+// maximum horizon so rows of deleted sites do not linger.
 func (c *Collector) pruneStorage(ctx context.Context) {
 	if c == nil || c.storage == nil {
 		return
@@ -128,9 +128,25 @@ func (c *Collector) pruneStorage(ctx context.Context) {
 	now := time.Now().Unix()
 	curMin, curHour := now/60, now/3600
 	minutesBefore := (curMin - minuteRetentionSlots) * 60
-	hoursBefore := (curHour - hourRetentionSlots) * 3600
-	if err := c.storage.PruneUsage(ctx, minutesBefore, hoursBefore); err != nil {
+	maxHoursBefore := (curHour - maxRetentionSlots) * 3600
+	if err := c.storage.PruneUsage(ctx, minutesBefore, maxHoursBefore); err != nil {
 		c.log.Warn("site usage: prune history", "error", err)
+	}
+	type siteTarget struct {
+		id   int64
+		days int
+	}
+	c.mu.RLock()
+	targets := make([]siteTarget, 0, len(c.siteBy))
+	for id, site := range c.siteBy {
+		targets = append(targets, siteTarget{id: id, days: site.RetentionDays})
+	}
+	c.mu.RUnlock()
+	for _, target := range targets {
+		before := (curHour - retentionSlots(target.days)) * 3600
+		if err := c.storage.PruneSiteUsage(ctx, target.id, before); err != nil {
+			c.log.Warn("site usage: prune site history", "error", err, "site_id", target.id)
+		}
 	}
 }
 
