@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Twig;
 
+use App\Core\CoreApi;
 use App\Dashboard\Service\MetricsSnapshot;
 use App\Resource\ResourceRegistry;
 use App\Security\Service\ThemePreference;
@@ -20,6 +21,7 @@ final class PanelExtension extends AbstractExtension
         private readonly AuthorizationCheckerInterface $auth,
         private readonly MetricsSnapshot $metrics,
         private readonly ThemePreference $theme,
+        private readonly CoreApi $core,
     ) {
     }
 
@@ -39,6 +41,7 @@ final class PanelExtension extends AbstractExtension
         return [
             new TwigFunction('panel_sections', $this->sections(...)),
             new TwigFunction('panel_version', $this->version(...)),
+            new TwigFunction('panel_core_version', $this->coreVersion(...)),
             new TwigFunction('panel_sysload', $this->sysload(...)),
             new TwigFunction('panel_ratio', $this->ratio(...)),
             new TwigFunction('panel_theme', $this->currentTheme(...)),
@@ -111,6 +114,19 @@ final class PanelExtension extends AbstractExtension
         }
 
         return '' !== $stamp ? $version.'-'.\substr(md5($stamp), 0, 8) : $version;
+    }
+
+    /** Core build version shown in the sidebar; a down core yields a dash. */
+    public function coreVersion(): string
+    {
+        try {
+            $status = $this->core->request('GET', '/api/v1/system/status', null, null, 1, 1);
+            $version = trim((string) ($status['version'] ?? ''));
+
+            return '' !== $version ? $version : '—';
+        } catch (\Throwable) {
+            return '—';
+        }
     }
 
     public function date(mixed $value): string

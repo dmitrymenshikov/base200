@@ -736,3 +736,6 @@ html[data-theme="light"] .theme-icon--moon { display: block; }
 .site-usage__subhead { margin: 18px 0 6px; color: var(--ink-2); font-size: 13px; font-weight: 700; }
 .site-usage__table code { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .site-usage__table td:nth-child(n+2), .site-usage__table th:nth-child(n+2) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Sidebar footer: core build version shown on every admin screen. */
+.adm__version { margin-top: 10px; color: var(--ink-4); font-family: var(--mono); font-size: 11px; letter-spacing: .02em; }
