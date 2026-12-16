@@ -938,7 +938,7 @@ install -d -o root -g root -m 0755 /run/sshd
 # service user) instead of /var/log/nginx (root:adm) on purpose.
 cat >/etc/nginx/conf.d/base200-usage.conf <<'EOF'
 # Managed by Base200. Request accounting for the diagnostics screen.
-log_format base200_usage '$host $status $body_bytes_sent $request_time';
+log_format base200_usage '$host $status $body_bytes_sent $request_time $request_method $request_uri $upstream_response_time';
 access_log /var/log/base200/nginx-usage.log base200_usage;
 EOF
 cat >/etc/logrotate.d/base200-usage <<'EOF'

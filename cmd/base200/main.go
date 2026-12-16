@@ -1025,6 +1025,7 @@ func siteCmd() *cobra.Command {
 			},
 		})
 	}
+	cmd.AddCommand(siteUsageCmd())
 	return cmd
 }
 

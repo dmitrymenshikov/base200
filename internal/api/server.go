@@ -218,6 +218,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/sites/{id}/databases", s.getSiteDatabases)
 	mux.HandleFunc("PUT /api/v1/sites/{id}/databases", s.setSiteDatabases)
 	mux.HandleFunc("GET /api/v1/sites/{id}/usage", s.getSiteUsage)
+	mux.HandleFunc("GET /api/v1/sites/{id}/usage/series", s.siteUsageSeries)
+	mux.HandleFunc("GET /api/v1/sites/{id}/usage/paths", s.siteUsagePaths)
 	mux.HandleFunc("GET /api/v1/sites/{id}/basic-auth", s.listBasicAuthUsers)
 	mux.HandleFunc("POST /api/v1/sites/{id}/basic-auth", s.createBasicAuthUser)
 	mux.HandleFunc("PATCH /api/v1/sites/{id}/basic-auth/{username}", s.updateBasicAuthUser)

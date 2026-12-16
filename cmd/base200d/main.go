@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -136,8 +137,9 @@ func main() {
 
 	// Per-site usage for diagnostics: nginx access log, php-fpm pool workers
 	// and site directories.
+	ensureUsageLogFormat(hc, log)
 	usage := siteusage.New(
-		"/var/log/base200/nginx-usage.log",
+		siteusage.UsageLogPath,
 		func(ctx context.Context) ([]siteusage.Site, error) {
 			list, err := st.ListSites(ctx)
 			if err != nil {
@@ -155,6 +157,7 @@ func main() {
 		func(ctx context.Context, path string) (int64, error) {
 			return hc.DirSize(path)
 		}, log)
+	usage.SetStorage(st)
 	srv.SetUsage(usage)
 	start(func() { usage.Start(ctx) })
 
@@ -215,5 +218,30 @@ func main() {
 	case <-done:
 	case <-shutdownCtx.Done():
 		log.Warn("background workers did not stop before shutdown deadline")
+	}
+}
+
+// ensureUsageLogFormat keeps the nginx usage drop-in on the format the
+// collector parses. Upgrades append fields to the format; without this step
+// existing installs would keep the old four-field line until install.sh runs.
+func ensureUsageLogFormat(hc *helper.Client, log *slog.Logger) {
+	_, current, err := hc.ReadFile(siteusage.NginxConfPath)
+	if err != nil {
+		log.Warn("site usage: read nginx log format", "error", err)
+		return
+	}
+	if strings.TrimSpace(string(current)) == strings.TrimSpace(siteusage.NginxConf) {
+		return
+	}
+	if err := hc.WriteConfig(siteusage.NginxConfPath, siteusage.NginxConf, 0o644); err != nil {
+		log.Warn("site usage: write nginx log format", "error", err)
+		return
+	}
+	if ok, output, err := hc.NginxTest(); err != nil || !ok {
+		log.Warn("site usage: nginx test failed after log format update", "error", err, "output", output)
+		return
+	}
+	if err := hc.NginxReload(); err != nil {
+		log.Warn("site usage: nginx reload", "error", err)
 	}
 }

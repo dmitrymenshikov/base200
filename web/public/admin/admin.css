@@ -730,3 +730,9 @@ html[data-theme="light"] .theme-icon--moon { display: block; }
 .feature-help { margin-top: 6px; }
 .feature-help summary { color: var(--ink-4); font-size: 12px; cursor: pointer; }
 .feature-help p { margin: 6px 0 0; color: var(--ink-3); font-size: 12px; line-height: 1.55; }
+
+/* Site latency block: request_time chart and slow-pages table -------------- */
+.site-usage { margin: 18px 0; }
+.site-usage__subhead { margin: 18px 0 6px; color: var(--ink-2); font-size: 13px; font-weight: 700; }
+.site-usage__table code { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.site-usage__table td:nth-child(n+2), .site-usage__table th:nth-child(n+2) { white-space: nowrap; font-variant-numeric: tabular-nums; }

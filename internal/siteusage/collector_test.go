@@ -2,6 +2,7 @@ package siteusage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -134,5 +135,50 @@ func TestSampleDisks(t *testing.T) {
 		if row.DiskBytes != 2048 {
 			t.Fatalf("disk = %d, want 2048", row.DiskBytes)
 		}
+	}
+}
+
+// v3 lines feed the latency histogram, upstream time and the path table; the
+// top-K cap folds the tail into OtherPath.
+func TestV3LineParsingAndPathCap(t *testing.T) {
+	c, path := newTestCollector(t)
+	c.ingest()
+	appendLines(t, path,
+		"demo.local 200 1000 0.030 GET /api/items/123?page=2 0.020",
+		"demo.local 500 10 0.900 GET /orders/550e8400-e29b-41d4-a716-446655440000/edit 0.800",
+	)
+	c.ingest()
+
+	demo := c.Stats(WindowHour)[0]
+	if demo.Domain != "demo.local" || demo.Requests != 2 || demo.AvgMillis != 465 || demo.MaxMillis != 900 {
+		t.Fatalf("demo stats = %+v", demo)
+	}
+	if demo.P95Millis != 1000 {
+		t.Fatalf("p95 = %v, want the overflow cell bound 1000", demo.P95Millis)
+	}
+	// 20 ms + 800 ms upstream over two requests.
+	if demo.UpstreamAvgMillis != 410 {
+		t.Fatalf("upstream avg = %v, want 410", demo.UpstreamAvgMillis)
+	}
+
+	for _, tc := range [][2]string{
+		{"/api/items/123?page=2", "/api/items/*"},
+		{"/orders/550e8400-e29b-41d4-a716-446655440000/edit", "/orders/*/edit"},
+		{"/catalog/symfony/page", "/catalog/symfony/page"},
+		{"?only=query", "/"},
+	} {
+		if got := NormalizePath(tc[0]); got != tc[1] {
+			t.Errorf("NormalizePath(%q) = %q, want %q", tc[0], got, tc[1])
+		}
+	}
+
+	const hour = int64(7)
+	for i := 0; i < MaxPathsPerHour; i++ {
+		c.addPathLocked(1, hour, fmt.Sprintf("/p%d", i), Buckets{Requests: 1})
+	}
+	c.addPathLocked(1, hour, "/overflow", Buckets{Requests: 1})
+	paths := c.pathHours[1][hour]
+	if len(paths) != MaxPathsPerHour+1 || paths[OtherPath].Requests != 1 {
+		t.Fatalf("paths = %d, other = %+v", len(paths), paths[OtherPath])
 	}
 }

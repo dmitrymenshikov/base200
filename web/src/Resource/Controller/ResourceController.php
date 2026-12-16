@@ -10,6 +10,7 @@ use App\Core\OneTimeSecret;
 use App\Resource\AbstractPanelController;
 use App\Resource\ResourceRegistry;
 use App\Resource\SiteFeatures;
+use App\Resource\UsageChart;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -26,6 +27,7 @@ final class ResourceController extends AbstractPanelController
         private readonly ResourceRegistry $registry,
         private readonly OneTimeSecret $secrets,
         private readonly SiteFeatures $siteFeatures,
+        private readonly UsageChart $usageChart,
     ) {
         parent::__construct($core);
     }
@@ -232,6 +234,22 @@ final class ResourceController extends AbstractPanelController
         $workers = $workersResult['ok'] && \is_array($workersResult['data'])
             ? array_values(array_filter($workersResult['data'], static fn ($row): bool => \is_array($row) && isset($row['name'])))
             : [];
+
+        // Request latency block: chart series plus the slowest paths for the
+        // selected window (1h/24h/7d/30d).
+        $usageWindows = ['1h' => '1 час', '24h' => '24 часа', '7d' => '7 дней', '30d' => '30 дней'];
+        $usageWindow = (string) $request->query->get('usage_window', '24h');
+        if (!isset($usageWindows[$usageWindow])) {
+            $usageWindow = '24h';
+        }
+        $seriesResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/usage/series?window='.$usageWindow);
+        $seriesData = $seriesResult['ok'] && \is_array($seriesResult['data']) ? $seriesResult['data'] : [];
+        $usagePoints = \is_array($seriesData['points'] ?? null) ? $seriesData['points'] : [];
+        $usageSummary = \is_array($seriesData['summary'] ?? null) ? $seriesData['summary'] : [];
+        $pathsResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/usage/paths?window='.$usageWindow.'&limit=10');
+        $usagePaths = $pathsResult['ok'] && \is_array($pathsResult['data']['paths'] ?? null) ? $pathsResult['data']['paths'] : [];
+        $usageChart = $this->usageChart->build($usagePoints, $usageWindow);
+
         $response = $this->render('admin/site/detail.html.twig', [
             'active' => 'sites',
             'site' => $loaded['data'],
@@ -260,6 +278,11 @@ final class ResourceController extends AbstractPanelController
             'backups' => array_slice($backups, 0, 5),
             'backupStats' => $backupStats,
             'workers' => $workers,
+            'usageWindow' => $usageWindow,
+            'usageWindows' => $usageWindows,
+            'usageSummary' => $usageSummary,
+            'usageChart' => $usageChart,
+            'usagePaths' => $usagePaths,
             'error' => $loaded['ok'] ? null : $loaded['error'],
             'oneTimeSecret' => $secret,
         ]);

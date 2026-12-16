@@ -1,7 +1,8 @@
 // Package siteusage builds per-site numbers for the diagnostics screen:
-// requests and 5xx errors from the nginx access log, CPU/RSS from php-fpm pool
-// workers and disk usage from the site directories. Everything stays in memory:
-// there is no per-site metrics table to migrate or prune.
+// requests, errors and latency from the nginx access log, CPU/RSS from php-fpm
+// pool workers and disk usage from the site directories. Site-level buckets
+// and per-path hourly aggregates are flushed to the core database so charts
+// survive daemon restarts; recent buckets stay in memory for live stats.
 package siteusage
 
 import (
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,15 +20,30 @@ import (
 	"time"
 )
 
+// UsageLogPath is the nginx access log the collector tails.
+const UsageLogPath = "/var/log/base200/nginx-usage.log"
+
+// NginxConfPath is the drop-in nginx config that defines the usage log format.
+const NginxConfPath = "/etc/nginx/conf.d/base200-usage.conf"
+
+// NginxConf is the desired content of NginxConfPath. Fields: host, status,
+// body bytes, request time, method, request_uri (raw, query is stripped by the
+// collector) and upstream_response_time. install.sh writes the same block;
+// the daemon reconciles the file on start so upgrades pick up new fields.
+const NginxConf = "# Managed by Base200. Request accounting for the diagnostics screen.\n" +
+	"log_format base200_usage '$host $status $body_bytes_sent $request_time $request_method $request_uri $upstream_response_time';\n" +
+	"access_log " + UsageLogPath + " base200_usage;\n"
+
 // Time windows the API accepts.
 const (
-	WindowHour = "1h"
-	WindowDay  = "24h"
-	WindowWeek = "7d"
+	WindowHour  = "1h"
+	WindowDay   = "24h"
+	WindowWeek  = "7d"
+	WindowMonth = "30d"
 )
 
 // Windows lists the supported windows in display order.
-var Windows = []string{WindowHour, WindowDay, WindowWeek}
+var Windows = []string{WindowHour, WindowDay, WindowWeek, WindowMonth}
 
 // Site is the slice of a site record the collector needs.
 type Site struct {
@@ -37,6 +54,31 @@ type Site struct {
 	Hosts  []string
 }
 
+// History retention: a flat 30-day horizon for all sites (a per-site switch
+// is a later step). Minute buckets are kept 48 hours, hourly buckets and
+// per-path hour aggregates — 30 days.
+const (
+	RetentionDays        = 30
+	MinuteRetentionHours = 48
+	hourRetentionSlots   = RetentionDays * 24
+	minuteRetentionSlots = MinuteRetentionHours * 60
+)
+
+// Path aggregation caps: at most MaxPathsPerHour distinct paths per site-hour;
+// the rest folds into OtherPath so a crawler cannot grow the map unbounded.
+const (
+	MaxPathsPerHour = 100
+	OtherPath       = "*"
+	maxPathLength   = 160
+)
+
+// durationBoundsMs are the upper bounds of the latency histogram; the last
+// cell is the overflow (> 5 s).
+var durationBoundsMs = [7]int64{50, 100, 200, 500, 1000, 2000, 5000}
+
+// HistBuckets is the number of histogram cells (bounds + overflow).
+const HistBuckets = 8
+
 // Buckets is one aggregation cell.
 type Buckets struct {
 	Requests       int64
@@ -44,6 +86,9 @@ type Buckets struct {
 	Errors5xx      int64
 	Bytes          int64
 	DurationMicros int64
+	UpstreamMicros int64
+	MaxMicros      int64
+	Hist           [HistBuckets]int64
 }
 
 func (b *Buckets) add(o Buckets) {
@@ -52,22 +97,137 @@ func (b *Buckets) add(o Buckets) {
 	b.Errors5xx += o.Errors5xx
 	b.Bytes += o.Bytes
 	b.DurationMicros += o.DurationMicros
+	b.UpstreamMicros += o.UpstreamMicros
+	if o.MaxMicros > b.MaxMicros {
+		b.MaxMicros = o.MaxMicros
+	}
+	for i := range b.Hist {
+		b.Hist[i] += o.Hist[i]
+	}
+}
+
+func histIndex(micros int64) int {
+	ms := float64(micros) / 1000
+	for i, bound := range durationBoundsMs {
+		if ms <= float64(bound) {
+			return i
+		}
+	}
+	return HistBuckets - 1
+}
+
+// AvgMillis is the mean request time of the cell.
+func (b *Buckets) AvgMillis() float64 {
+	if b.Requests <= 0 {
+		return 0
+	}
+	return roundMillis(float64(b.DurationMicros) / float64(b.Requests) / 1000)
+}
+
+// MaxMillis is the slowest request in the cell.
+func (b *Buckets) MaxMillis() float64 {
+	return roundMillis(float64(b.MaxMicros) / 1000)
+}
+
+// UpstreamAvgMillis is the mean upstream (php-fpm) response time.
+func (b *Buckets) UpstreamAvgMillis() float64 {
+	if b.Requests <= 0 {
+		return 0
+	}
+	return roundMillis(float64(b.UpstreamMicros) / float64(b.Requests) / 1000)
+}
+
+// PercentileMillis returns the upper bound of the histogram cell where the
+// cumulative request share reaches q (0..100). The overflow cell reports the
+// observed maximum so a p95 above 5 s is not flattened to 5 s.
+func (b *Buckets) PercentileMillis(q float64) float64 {
+	var total int64
+	for _, n := range b.Hist {
+		total += n
+	}
+	if total <= 0 {
+		return 0
+	}
+	target := int64(math.Ceil(q / 100 * float64(total)))
+	if target < 1 {
+		target = 1
+	}
+	var cum int64
+	for i, n := range b.Hist {
+		cum += n
+		if cum < target {
+			continue
+		}
+		if i < len(durationBoundsMs) {
+			return float64(durationBoundsMs[i])
+		}
+		if b.MaxMicros > 0 {
+			return roundMillis(float64(b.MaxMicros) / 1000)
+		}
+		return float64(durationBoundsMs[len(durationBoundsMs)-1])
+	}
+	return b.MaxMillis()
+}
+
+func roundMillis(v float64) float64 {
+	return math.Round(v*100) / 100
 }
 
 // Stats is one row of the diagnostics table.
 type Stats struct {
-	SiteID     int64   `json:"site_id"`
-	Name       string  `json:"name"`
-	Domain     string  `json:"domain"`
-	Requests   int64   `json:"requests"`
-	Errors4xx  int64   `json:"errors_4xx"`
-	Errors5xx  int64   `json:"errors_5xx"`
-	Bytes      int64   `json:"bytes"`
-	AvgMillis  float64 `json:"avg_ms"`
-	ErrorRate  float64 `json:"error_rate"`
-	CPUPercent float64 `json:"cpu_percent"`
-	RSSBytes   int64   `json:"rss_bytes"`
-	DiskBytes  int64   `json:"disk_bytes"`
+	SiteID            int64   `json:"site_id"`
+	Name              string  `json:"name"`
+	Domain            string  `json:"domain"`
+	Requests          int64   `json:"requests"`
+	Errors4xx         int64   `json:"errors_4xx"`
+	Errors5xx         int64   `json:"errors_5xx"`
+	Bytes             int64   `json:"bytes"`
+	AvgMillis         float64 `json:"avg_ms"`
+	P95Millis         float64 `json:"p95_ms"`
+	MaxMillis         float64 `json:"max_ms"`
+	UpstreamAvgMillis float64 `json:"upstream_avg_ms"`
+	ErrorRate         float64 `json:"error_rate"`
+	CPUPercent        float64 `json:"cpu_percent"`
+	RSSBytes          int64   `json:"rss_bytes"`
+	DiskBytes         int64   `json:"disk_bytes"`
+}
+
+// Point is one time-series sample for the site chart.
+type Point struct {
+	Time              string  `json:"time"`
+	Requests          int64   `json:"requests"`
+	Errors4xx         int64   `json:"errors_4xx"`
+	Errors5xx         int64   `json:"errors_5xx"`
+	Bytes             int64   `json:"bytes"`
+	AvgMillis         float64 `json:"avg_ms"`
+	P95Millis         float64 `json:"p95_ms"`
+	MaxMillis         float64 `json:"max_ms"`
+	UpstreamAvgMillis float64 `json:"upstream_avg_ms"`
+}
+
+// PathStat is one row of the slow-pages table.
+type PathStat struct {
+	Path              string  `json:"path"`
+	Requests          int64   `json:"requests"`
+	Errors5xx         int64   `json:"errors_5xx"`
+	Bytes             int64   `json:"bytes"`
+	AvgMillis         float64 `json:"avg_ms"`
+	P95Millis         float64 `json:"p95_ms"`
+	MaxMillis         float64 `json:"max_ms"`
+	UpstreamAvgMillis float64 `json:"upstream_avg_ms"`
+}
+
+func pathStat(path string, b Buckets) PathStat {
+	return PathStat{
+		Path:              path,
+		Requests:          b.Requests,
+		Errors5xx:         b.Errors5xx,
+		Bytes:             b.Bytes,
+		AvgMillis:         b.AvgMillis(),
+		P95Millis:         b.PercentileMillis(95),
+		MaxMillis:         b.MaxMillis(),
+		UpstreamAvgMillis: b.UpstreamAvgMillis(),
+	}
 }
 
 // Collector keeps the aggregates. Start it once; Stats and Lookup are safe for
@@ -78,19 +238,21 @@ type Collector struct {
 	dirSize func(context.Context, string) (int64, error)
 	log     *slog.Logger
 
-	mu      sync.RWMutex
-	siteBy  map[int64]Site
-	hostTo  map[string]int64
-	nameTo  map[string]int64
-	minutes map[int64]map[int64]*Buckets // site → unix minute → cell
-	hours   map[int64]map[int64]*Buckets // site → unix hour → cell
-	cpu     map[int64]float64
-	rss     map[int64]int64
-	disk    map[int64]int64
-	ticks   map[int64]uint64
-	procAt  time.Time
-	offset  int64
-	started bool
+	mu        sync.RWMutex
+	siteBy    map[int64]Site
+	hostTo    map[string]int64
+	nameTo    map[string]int64
+	minutes   map[int64]map[int64]*Buckets            // site → unix minute → cell
+	hours     map[int64]map[int64]*Buckets            // site → unix hour → cell
+	pathHours map[int64]map[int64]map[string]*Buckets // site → unix hour → path → cell
+	cpu       map[int64]float64
+	rss       map[int64]int64
+	disk      map[int64]int64
+	ticks     map[int64]uint64
+	procAt    time.Time
+	offset    int64
+	started   bool
+	storage   Storage
 }
 
 // New creates a collector. sites and dirSize are injected so the package stays
@@ -100,38 +262,47 @@ func New(logPath string, sites func(context.Context) ([]Site, error), dirSize fu
 		log = slog.Default()
 	}
 	return &Collector{
-		logPath: logPath,
-		sites:   sites,
-		dirSize: dirSize,
-		log:     log,
-		siteBy:  map[int64]Site{},
-		hostTo:  map[string]int64{},
-		nameTo:  map[string]int64{},
-		minutes: map[int64]map[int64]*Buckets{},
-		hours:   map[int64]map[int64]*Buckets{},
-		cpu:     map[int64]float64{},
-		rss:     map[int64]int64{},
-		disk:    map[int64]int64{},
-		ticks:   map[int64]uint64{},
+		logPath:   logPath,
+		sites:     sites,
+		dirSize:   dirSize,
+		log:       log,
+		siteBy:    map[int64]Site{},
+		hostTo:    map[string]int64{},
+		nameTo:    map[string]int64{},
+		minutes:   map[int64]map[int64]*Buckets{},
+		hours:     map[int64]map[int64]*Buckets{},
+		pathHours: map[int64]map[int64]map[string]*Buckets{},
+		cpu:       map[int64]float64{},
+		rss:       map[int64]int64{},
+		disk:      map[int64]int64{},
+		ticks:     map[int64]uint64{},
 	}
 }
 
 // Start runs the collector until ctx is cancelled.
 func (c *Collector) Start(ctx context.Context) {
 	c.Refresh(ctx)
+	c.bootHistory(ctx)
 	c.sampleDisks(ctx)
 	go func() {
 		refresh := time.NewTicker(30 * time.Second)
 		tail := time.NewTicker(2 * time.Second)
 		proc := time.NewTicker(10 * time.Second)
 		disk := time.NewTicker(5 * time.Minute)
+		flush := time.NewTicker(30 * time.Second)
+		prune := time.NewTicker(time.Hour)
 		defer refresh.Stop()
 		defer tail.Stop()
 		defer proc.Stop()
 		defer disk.Stop()
+		defer flush.Stop()
+		defer prune.Stop()
 		for {
 			select {
 			case <-ctx.Done():
+				// Persist the final partial buckets; the store is still open
+				// while the daemon waits for background workers to stop.
+				c.flush(context.Background())
 				return
 			case <-refresh.C:
 				c.Refresh(ctx)
@@ -141,6 +312,10 @@ func (c *Collector) Start(ctx context.Context) {
 				c.sampleProcesses()
 			case <-disk.C:
 				c.sampleDisks(ctx)
+			case <-flush.C:
+				c.flush(ctx)
+			case <-prune.C:
+				c.pruneStorage(ctx)
 			}
 		}
 	}()
@@ -232,7 +407,9 @@ func (c *Collector) ingest() {
 	c.prune()
 }
 
-// record parses one nginx line: host status bytes request_time.
+// record parses one nginx line: host status bytes request_time
+// [method request_uri upstream_response_time]. v3 lines feed the path table;
+// pre-upgrade four-field lines still count toward site totals.
 func (c *Collector) record(line string, minute, hour int64) {
 	fields := strings.Fields(line)
 	if len(fields) < 4 {
@@ -249,8 +426,23 @@ func (c *Collector) record(line string, minute, hour int64) {
 	bytes, _ := strconv.ParseInt(strings.TrimSuffix(fields[2], "-"), 10, 64)
 	// request_time is seconds with millisecond resolution.
 	seconds, _ := strconv.ParseFloat(fields[3], 64)
+	micros := int64(seconds * 1e6)
 
-	cell := Buckets{Requests: 1, Bytes: bytes, DurationMicros: int64(seconds * 1e6)}
+	var upstreamMicros int64
+	if len(fields) >= 7 {
+		// The upstream field is last: multiple attempts may embed spaces or
+		// commas ("0.005, 0.002"), so the tail is summed token by token.
+		upstreamMicros = parseUpstreamMicros(fields[6:])
+	}
+
+	cell := Buckets{
+		Requests:       1,
+		Bytes:          bytes,
+		DurationMicros: micros,
+		MaxMicros:      micros,
+		UpstreamMicros: upstreamMicros,
+	}
+	cell.Hist[histIndex(micros)] = 1
 	switch {
 	case status >= 500:
 		cell.Errors5xx = 1
@@ -262,6 +454,114 @@ func (c *Collector) record(line string, minute, hour int64) {
 	defer c.mu.Unlock()
 	c.addLocked(c.minutes, siteID, minute, cell)
 	c.addLocked(c.hours, siteID, hour, cell)
+	if len(fields) >= 7 {
+		c.addPathLocked(siteID, hour, NormalizePath(fields[5]), cell)
+	}
+}
+
+// parseUpstreamMicros sums upstream attempt times; "-" and empty tokens are
+// skipped and a broken value contributes zero.
+func parseUpstreamMicros(tokens []string) int64 {
+	var total float64
+	for _, token := range tokens {
+		token = strings.Trim(token, ",:")
+		if token == "" || token == "-" {
+			continue
+		}
+		if seconds, err := strconv.ParseFloat(token, 64); err == nil && seconds >= 0 {
+			total += seconds
+		}
+	}
+	return int64(total * 1e6)
+}
+
+// NormalizePath reduces a raw $request_uri to a stable low-cardinality key:
+// query and fragment are dropped, id-like segments become "*", the result is
+// capped at maxPathLength.
+func NormalizePath(uri string) string {
+	if i := strings.IndexAny(uri, "?#"); i >= 0 {
+		uri = uri[:i]
+	}
+	if uri == "" {
+		return "/"
+	}
+	// Absolute-form request lines from proxies: http://host/path.
+	if strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://") {
+		rest := uri[strings.Index(uri, "://")+3:]
+		if i := strings.IndexByte(rest, '/'); i >= 0 {
+			uri = rest[i:]
+		} else {
+			uri = "/"
+		}
+	}
+	if !strings.HasPrefix(uri, "/") {
+		uri = "/" + uri
+	}
+	segments := strings.Split(uri, "/")
+	for i, seg := range segments {
+		if isIDSegment(seg) {
+			segments[i] = "*"
+		}
+	}
+	out := strings.Join(segments, "/")
+	if len(out) > maxPathLength {
+		out = out[:maxPathLength]
+	}
+	if out == "" {
+		return "/"
+	}
+	return out
+}
+
+// isIDSegment matches path parts that vary per record: numbers, UUIDs and
+// long hex or opaque tokens. Short slugs stay as-is — those are stable pages.
+func isIDSegment(seg string) bool {
+	if seg == "" {
+		return false
+	}
+	if len(seg) > 40 {
+		return true
+	}
+	digits, hex, hasDigit := true, true, false
+	for _, r := range seg {
+		if r >= '0' && r <= '9' {
+			hasDigit = true
+		} else {
+			digits = false
+		}
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') || r == '-') {
+			hex = false
+		}
+	}
+	if digits {
+		return true
+	}
+	// UUIDs and long hex ids collapse; words like "facade" stay readable.
+	return hex && hasDigit && len(seg) >= 8
+}
+
+// addPathLocked records a path bucket with a per-site-hour cap: new paths
+// beyond MaxPathsPerHour fold into OtherPath.
+func (c *Collector) addPathLocked(siteID, hour int64, path string, cell Buckets) {
+	byHour, ok := c.pathHours[siteID]
+	if !ok {
+		byHour = map[int64]map[string]*Buckets{}
+		c.pathHours[siteID] = byHour
+	}
+	paths, ok := byHour[hour]
+	if !ok {
+		paths = map[string]*Buckets{}
+		byHour[hour] = paths
+	}
+	if _, exists := paths[path]; !exists && len(paths) >= MaxPathsPerHour {
+		path = OtherPath
+	}
+	bucket, ok := paths[path]
+	if !ok {
+		bucket = &Buckets{}
+		paths[path] = bucket
+	}
+	bucket.add(cell)
 }
 
 func (c *Collector) addLocked(set map[int64]map[int64]*Buckets, siteID, slot int64, cell Buckets) {
@@ -449,7 +749,13 @@ func (c *Collector) Stats(window string) []Stats {
 					total.add(*bucket)
 				}
 			}
-		default: // 7d
+		case WindowWeek:
+			for slot, bucket := range c.hours[siteID] {
+				if slot > hour-168 {
+					total.add(*bucket)
+				}
+			}
+		default: // 30d: the whole retained hourly series
 			for _, bucket := range c.hours[siteID] {
 				total.add(*bucket)
 			}
@@ -467,7 +773,10 @@ func (c *Collector) Stats(window string) []Stats {
 			DiskBytes:  c.disk[siteID],
 		}
 		if total.Requests > 0 {
-			row.AvgMillis = float64(total.DurationMicros) / float64(total.Requests) / 1000
+			row.AvgMillis = total.AvgMillis()
+			row.P95Millis = total.PercentileMillis(95)
+			row.MaxMillis = total.MaxMillis()
+			row.UpstreamAvgMillis = total.UpstreamAvgMillis()
 			row.ErrorRate = float64(total.Errors5xx) / float64(total.Requests) * 100
 		}
 		out = append(out, row)
@@ -514,12 +823,24 @@ func (c *Collector) prune() {
 	}
 	for siteID, bySlot := range c.hours {
 		for slot := range bySlot {
-			if slot <= hour-168 {
+			if slot <= hour-hourRetentionSlots {
 				delete(bySlot, slot)
 			}
 		}
 		if len(bySlot) == 0 {
 			delete(c.hours, siteID)
+		}
+	}
+	// Path buckets only live in memory for the current and previous hour;
+	// the full 30-day history is read from the database.
+	for siteID, byHour := range c.pathHours {
+		for slot := range byHour {
+			if slot <= hour-2 {
+				delete(byHour, slot)
+			}
+		}
+		if len(byHour) == 0 {
+			delete(c.pathHours, siteID)
 		}
 	}
 }
