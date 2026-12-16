@@ -61,7 +61,7 @@
 | `base200 feature list/set <site> --enable/--disable` | веб-фичи сайта |
 | `base200 security banned`, `security ufw <action> [port]` | fail2ban и файрвол |
 | `base200 cron list/add/edit/delete` | расписание команд (edit меняет расписание, команду и enabled) |
-| `base200 backup policy-add/policies/run/list/restore/delete/panel` | бэкапы сайтов и панели; `delete <id>` удаляет архив с диска, `policy-add` поддерживает `--retention` (число копий) и `--compression` (уровень gzip 1–9) |
+| `base200 backup policy-add/policies/run/list/restore/delete/panel` | бэкапы сайтов и панели; `policy-add` принимает `--site` и `--db` (повторяемые, базы PostgreSQL/MySQL выгружаются SQL-дампом), `--retention` (число копий) и `--compression` (уровень gzip 1–9); `delete <id>` удаляет архив с диска |
 
 
 ## Базы данных и доступ (S12)

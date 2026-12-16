@@ -1187,7 +1187,7 @@ func backupCmd() *cobra.Command {
 	})
 	var owner, retention, compression int
 	var schedule string
-	var siteIDs []int64
+	var siteIDs, dbIDs []int64
 	add := &cobra.Command{
 		Use:   "policy-add <name>",
 		Short: "Create a backup policy",
@@ -1201,7 +1201,7 @@ func backupCmd() *cobra.Command {
 				return fmt.Errorf("--schedule is required")
 			}
 			p, err := c.CreateBackupPolicy(map[string]any{
-				"owner_id": owner, "name": args[0], "site_ids": siteIDs,
+				"owner_id": owner, "name": args[0], "site_ids": siteIDs, "db_ids": dbIDs,
 				"schedule": schedule, "retention": retention,
 				"compression_level": compression,
 			})
@@ -1214,6 +1214,7 @@ func backupCmd() *cobra.Command {
 	}
 	add.Flags().IntVar(&owner, "owner", 1, "panel user id")
 	add.Flags().Int64SliceVar(&siteIDs, "site", nil, "site ids (repeatable)")
+	add.Flags().Int64SliceVar(&dbIDs, "db", nil, "database ids to dump (repeatable)")
 	add.Flags().StringVar(&schedule, "schedule", "", "5-field cron schedule")
 	add.Flags().IntVar(&retention, "retention", 7, "number of archives to keep")
 	add.Flags().IntVar(&compression, "compression", 3, "gzip compression level (1..9)")
