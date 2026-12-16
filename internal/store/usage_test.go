@@ -64,15 +64,23 @@ func TestUsagePersistence(t *testing.T) {
 	if err := st.ReplacePathHour(ctx, 1, 7200, []siteusage.PathRow{{SiteID: 1, BucketStart: 7200, Path: "/fast", Buckets: fast}}); err != nil {
 		t.Fatal(err)
 	}
-	paths, err := st.QueryPaths(ctx, 1, 3600, 1, 10)
+	paths, err := st.QueryPaths(ctx, 1, 3600, 100000, 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(paths) != 1 || paths[0].Path != "/fast" || paths[0].Requests != 20 || paths[0].P95Millis != 50 || paths[0].MaxMillis != 30 {
 		t.Fatalf("paths = %+v", paths)
 	}
-	if none, err := st.QueryPaths(ctx, 1, 3600, 100, 10); err != nil || len(none) != 0 {
+	if none, err := st.QueryPaths(ctx, 1, 3600, 100000, 100, 10); err != nil || len(none) != 0 {
 		t.Fatalf("min_requests filter failed: %+v, %v", none, err)
+	}
+
+	sum, err := st.SumUsage(ctx, 1, "hour", 3600, 7200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Requests != 1 || sum.MaxMillis() != 900 || sum.PercentileMillis(95) != 1000 {
+		t.Fatalf("sum = %+v", sum)
 	}
 
 	if err := st.PruneUsage(ctx, 7200, 7200); err != nil {

@@ -66,7 +66,7 @@
     <div class="note note--info">{{ icons.action('maintenance') }} Сайт в режиме обслуживания и отвечает <code>503 Service Unavailable</code>. Не забудьте выключить режим после работ.</div>
   {% endif %}
 
-  <div class="detail-grid">
+  <div class="detail-grid detail-grid--site">
     <section class="card detail-card">
       <div class="card__head"><h2 class="card__title">Основное</h2><span class="card__sub">домен, файлы и владелец</span></div>
       <div class="card__body">
@@ -90,6 +90,7 @@
       </div>
     </section>
 
+    <div class="detail-side">
     <section class="card detail-card">
       <div class="card__head"><h2 class="card__title">Размер на диске</h2><span class="card__sub">файлы сайта, базы и архивы</span></div>
       <div class="card__body">
@@ -124,73 +125,114 @@
         <div class="hint">Архив появится в разделе «Бэкапы»; там же можно восстановить сайт.</div>
       </div>
     </section>
-  </div>
 
-  <section class="card card--chart site-usage" id="usage" aria-labelledby="site-usage-title">
-    <div class="card__head">
-      <div>
-        <h2 class="card__title" id="site-usage-title">Скорость загрузки</h2>
-        <div class="hint">Серверное время ответа nginx (request_time), p95 по гистограмме · период {{ usageWindows[usageWindow]|default(usageWindow) }}</div>
-      </div>
-      <div class="tabs tabs--compact" role="tablist" aria-label="Период графика">
-        {% for key, label in usageWindows %}
-          <a class="tab {{ usageWindow == key ? 'is-active' }}" href="{{ path('panel_site_detail', {id: siteId, usage_window: key}) }}#usage" aria-selected="{{ usageWindow == key ? 'true' : 'false' }}">{{ label }}</a>
-        {% endfor %}
-      </div>
-    </div>
-    <div class="card__body">
-      {% if usageSummary.requests|default(0) > 0 %}
-        <div class="chart-legend">
-          <span><i class="chart-key"></i>Среднее <b>{{ usageSummary.avg_ms|default(0)|number_format(0, ',', ' ') }} мс</b></span>
-          <span><i class="chart-key chart-key--mem"></i>p95 <b>{{ usageSummary.p95_ms|default(0)|number_format(0, ',', ' ') }} мс</b></span>
-          <span>Макс <b>{{ usageSummary.max_ms|default(0)|number_format(0, ',', ' ') }} мс</b></span>
-          <span>Запросов <b>{{ usageSummary.requests|default(0) }}</b></span>
-          <span>5xx <b>{{ usageSummary.errors_5xx|default(0) }}</b></span>
-          {% if usageSummary.upstream_avg_ms|default(0) > 0 %}
-            <span title="Среднее время ответа PHP-FPM (upstream_response_time)">PHP <b>{{ usageSummary.upstream_avg_ms|number_format(0, ',', ' ') }} мс</b></span>
-          {% endif %}
-          <span class="chart-count">шкала 0–{{ usageChart.scale_label }} · {{ usageChart.count }} точек</span>
+    <section class="card card--chart site-usage" id="usage" aria-labelledby="site-usage-title">
+      <div class="card__head">
+        <div>
+          <h2 class="card__title" id="site-usage-title">Скорость загрузки</h2>
+          <div class="hint">nginx request_time и p95 против прошлого периода · {{ usageWindows[usageWindow]|default(usageWindow) }}</div>
         </div>
-        <svg class="chart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="График среднего времени ответа и p95">
-          <g aria-hidden="true">
-            <line x1="0" y1="0" x2="600" y2="0" class="chart-grid"/>
-            <line x1="0" y1="80" x2="600" y2="80" class="chart-grid"/>
-            <line x1="0" y1="160" x2="600" y2="160" class="chart-grid"/>
-          </g>
-          <polyline class="chart-line chart-line--mem" points="{{ usageChart.p95 }}" vector-effect="non-scaling-stroke"/>
-          <polyline class="chart-line chart-line--cpu" points="{{ usageChart.avg }}" vector-effect="non-scaling-stroke"/>
-        </svg>
-        <div class="chart-axis"><span>{{ usageChart.labels.start }}</span><span>{{ usageChart.labels.middle }}</span><span>{{ usageChart.labels.end }}</span></div>
-
-        <h3 class="site-usage__subhead">Самые медленные страницы</h3>
-        {% if usagePaths is not empty %}
-          <div class="tbl-wrap">
-            <table class="tbl site-usage__table">
-              <thead>
-                <tr><th>Страница</th><th>Запросов</th><th>5xx</th><th>Среднее</th><th>p95</th><th>Макс</th></tr>
-              </thead>
-              <tbody>
-                {% for row in usagePaths %}
-                  <tr>
-                    <td><code>{{ row.path }}</code></td>
-                    <td>{{ row.requests|default(0) }}</td>
-                    <td>{{ row.errors_5xx|default(0) }}</td>
-                    <td>{{ row.avg_ms|default(0)|number_format(0, ',', ' ') }} мс</td>
-                    <td>{{ row.p95_ms|default(0)|number_format(0, ',', ' ') }} мс</td>
-                    <td>{{ row.max_ms|default(0)|number_format(0, ',', ' ') }} мс</td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
+        <div class="tabs tabs--compact" role="tablist" aria-label="Период графика">
+          {% for key, label in usageWindows %}
+            <a class="tab {{ usageWindow == key ? 'is-active' }}" href="{{ path('panel_site_detail', {id: siteId, usage_window: key}) }}#usage" aria-selected="{{ usageWindow == key ? 'true' : 'false' }}">{{ label }}</a>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="card__body">
+        {% if usageSummary.requests|default(0) > 0 %}
+          <div class="usage-grid site-usage__stats">
+            <div class="usage-cell usage-cell--sm">
+              <span class="usage-cell__label">Среднее</span>
+              <strong>{{ usageSummary.avg_ms|default(0)|number_format(0, ',', ' ') }} <small>мс</small></strong>
+              {% set t = usageTrends.avg %}
+              {% if t.available %}<span class="trend trend--{{ t.dir }}">{{ t.dir == 'up' ? '▲' : (t.dir == 'down' ? '▼' : '=') }} {{ t.percent }}%</span>{% else %}<span class="trend trend--flat" title="Нет данных за предыдущий период">—</span>{% endif %}
+            </div>
+            <div class="usage-cell usage-cell--sm">
+              <span class="usage-cell__label">p95</span>
+              <strong>{{ usageSummary.p95_ms|default(0)|number_format(0, ',', ' ') }} <small>мс</small></strong>
+              {% set t = usageTrends.p95 %}
+              {% if t.available %}<span class="trend trend--{{ t.dir }}">{{ t.dir == 'up' ? '▲' : (t.dir == 'down' ? '▼' : '=') }} {{ t.percent }}%</span>{% else %}<span class="trend trend--flat" title="Нет данных за предыдущий период">—</span>{% endif %}
+            </div>
+            <div class="usage-cell usage-cell--sm">
+              <span class="usage-cell__label">Макс</span>
+              <strong>{{ usageSummary.max_ms|default(0)|number_format(0, ',', ' ') }} <small>мс</small></strong>
+              {% set t = usageTrends.max %}
+              {% if t.available %}<span class="trend trend--{{ t.dir }}">{{ t.dir == 'up' ? '▲' : (t.dir == 'down' ? '▼' : '=') }} {{ t.percent }}%</span>{% else %}<span class="trend trend--flat" title="Нет данных за предыдущий период">—</span>{% endif %}
+            </div>
+            <div class="usage-cell usage-cell--sm">
+              <span class="usage-cell__label">Запросов</span>
+              <strong>{{ usageSummary.requests|default(0) }}</strong>
+              {% set t = usageTrends.requests %}
+              {% if t.available %}<span class="trend trend--info">{{ t.dir == 'up' ? '▲' : (t.dir == 'down' ? '▼' : '=') }} {{ t.percent }}%</span>{% else %}<span class="trend trend--flat" title="Нет данных за предыдущий период">—</span>{% endif %}
+            </div>
+            <div class="usage-cell usage-cell--sm {{ usageSummary.errors_5xx|default(0) > 0 ? 'usage-cell--danger' : '' }}" title="Ошибки 5xx за период">
+              <span class="usage-cell__label">5xx</span>
+              <strong>{{ usageSummary.errors_5xx|default(0) }}</strong>
+              {% set t = usageTrends['5xx'] %}
+              {% if t.available %}<span class="trend trend--{{ t.dir }}">{{ t.dir == 'up' ? '▲' : (t.dir == 'down' ? '▼' : '=') }} {{ t.percent }}%</span>{% else %}<span class="trend trend--flat" title="Нет данных за предыдущий период">—</span>{% endif %}
+            </div>
           </div>
+
+          <svg class="chart chart--compact" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="График среднего времени ответа и p95">
+            <g aria-hidden="true">
+              <line x1="0" y1="0" x2="600" y2="0" class="chart-grid"/>
+              <line x1="0" y1="50" x2="600" y2="50" class="chart-grid"/>
+              <line x1="0" y1="100" x2="600" y2="100" class="chart-grid"/>
+            </g>
+            <polyline class="chart-line chart-line--mem" points="{{ usageChart.p95 }}" vector-effect="non-scaling-stroke"/>
+            <polyline class="chart-line chart-line--cpu" points="{{ usageChart.avg }}" vector-effect="non-scaling-stroke"/>
+          </svg>
+          <div class="chart-axis"><span>{{ usageChart.labels.start }}</span><span>{{ usageChart.labels.middle }}</span><span>{{ usageChart.labels.end }}</span></div>
+          <div class="site-usage__meta">
+            <span><i class="chart-key"></i>среднее</span>
+            <span><i class="chart-key chart-key--mem"></i>p95</span>
+            {% if usageSummary.upstream_avg_ms|default(0) > 0 %}<span title="Среднее время ответа PHP-FPM">PHP {{ usageSummary.upstream_avg_ms|number_format(0, ',', ' ') }} мс</span>{% endif %}
+            <span>шкала 0–{{ usageChart.scale_label }}</span>
+          </div>
+
+          <h3 class="site-usage__subhead">Страницы: время и динамика к прошлому периоду</h3>
+          {% if usagePaths is not empty %}
+            <div class="tbl-wrap">
+              <table class="tbl site-usage__table">
+                <thead>
+                  <tr><th>Страница</th><th>Запр.</th><th>5xx</th><th>Сред.</th><th>p95</th><th>Макс</th><th>Δ</th></tr>
+                </thead>
+                <tbody>
+                  {% for row in usagePaths %}
+                    {% set change = row.avg_change_percent|default(0) %}
+                    <tr>
+                      <td><code>{{ row.path }}</code></td>
+                      <td>{{ row.requests|default(0) }}</td>
+                      <td class="{{ row.errors_5xx|default(0) > 0 ? 'is-bad' : '' }}">{{ row.errors_5xx|default(0) }}</td>
+                      <td>{{ row.avg_ms|default(0)|number_format(0, ',', ' ') }} мс</td>
+                      <td>{{ row.p95_ms|default(0)|number_format(0, ',', ' ') }} мс</td>
+                      <td>{{ row.max_ms|default(0)|number_format(0, ',', ' ') }} мс</td>
+                      <td>
+                        {% if row.prev_requests|default(0) == 0 %}
+                          <span class="trend trend--new" title="Нет запросов за предыдущий период">нов.</span>
+                        {% elseif change > 0 %}
+                          <span class="trend trend--up" title="Было {{ row.prev_avg_ms|default(0)|number_format(0, ',', ' ') }} мс">▲ {{ change|abs|number_format(0, ',', ' ') }}%</span>
+                        {% elseif change < 0 %}
+                          <span class="trend trend--down" title="Было {{ row.prev_avg_ms|default(0)|number_format(0, ',', ' ') }} мс">▼ {{ change|abs|number_format(0, ',', ' ') }}%</span>
+                        {% else %}
+                          <span class="trend trend--flat" title="Было {{ row.prev_avg_ms|default(0)|number_format(0, ',', ' ') }} мс">=</span>
+                        {% endif %}
+                      </td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% else %}
+            <div class="empty">За период нет данных по страницам — таблица появится после первых запросов.</div>
+          {% endif %}
         {% else %}
-          <div class="empty">За период нет данных по страницам — таблица появится после первых запросов.</div>
+          <div class="empty">За выбранный период запросов не было — статистика появится после первых обращений к сайту.</div>
         {% endif %}
-      {% else %}
-        <div class="empty">За выбранный период запросов не было — статистика появится после первых обращений к сайту.</div>
-      {% endif %}
+      </div>
+    </section>
     </div>
-  </section>
+  </div>
 
   <div class="card-grid">
     <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'ssl'}) }}">

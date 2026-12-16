@@ -2,6 +2,7 @@ package siteusage
 
 import (
 	"context"
+	"math"
 	"time"
 )
 
@@ -233,23 +234,75 @@ func (c *Collector) Summary(siteID int64, window string) Point {
 	return pointFromBuckets(&total)
 }
 
-// Paths returns the slowest request paths for one site over a window. Path
-// buckets are hourly, so "1h" covers the current hour bucket.
+// Paths returns the slowest request paths for one site over a window with a
+// comparison against the previous window of the same length. Path buckets are
+// hourly, so "1h" covers the current hour bucket.
 func (c *Collector) Paths(ctx context.Context, siteID int64, window string, minRequests int64, limit int) ([]PathStat, error) {
 	if c == nil || c.storage == nil {
 		return []PathStat{}, nil
 	}
 	curHour := time.Now().Unix() / 3600
-	var fromHour int64
+	var fromHour, hours int64
 	switch window {
 	case WindowHour:
-		fromHour = curHour
+		fromHour, hours = curHour, 1
 	case WindowDay:
-		fromHour = curHour - 23
+		fromHour, hours = curHour-23, 24
 	case WindowWeek:
-		fromHour = curHour - 167
+		fromHour, hours = curHour-167, 168
 	default:
-		fromHour = curHour - hourRetentionSlots + 1
+		fromHour, hours = curHour-hourRetentionSlots+1, hourRetentionSlots
 	}
-	return c.storage.QueryPaths(ctx, siteID, fromHour*3600, minRequests, limit)
+	toHour := curHour + 1
+	rows, err := c.storage.QueryPaths(ctx, siteID, fromHour*3600, toHour*3600, minRequests, limit)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return rows, nil
+	}
+	prevRows, err := c.storage.QueryPaths(ctx, siteID, (fromHour-hours)*3600, fromHour*3600, 1, MaxPathsPerHour*2)
+	if err != nil {
+		// A missing comparison must not hide the current slow pages.
+		c.log.Warn("site usage: previous paths", "error", err, "site_id", siteID)
+		return rows, nil
+	}
+	prev := make(map[string]PathStat, len(prevRows))
+	for _, row := range prevRows {
+		prev[row.Path] = row
+	}
+	for i := range rows {
+		old, ok := prev[rows[i].Path]
+		if !ok {
+			continue
+		}
+		rows[i].PrevRequests = old.Requests
+		rows[i].PrevAvgMillis = old.AvgMillis
+		if old.AvgMillis > 0 {
+			rows[i].AvgChangePercent = math.Round((rows[i].AvgMillis-old.AvgMillis)/old.AvgMillis*1000) / 10
+		}
+	}
+	return rows, nil
+}
+
+// PreviousSummary aggregates the window right before the current one (same
+// length) for trend indicators; the data comes from persisted buckets because
+// the in-memory series only keeps the current window.
+func (c *Collector) PreviousSummary(ctx context.Context, siteID int64, window string) Point {
+	if c == nil || c.storage == nil {
+		return Point{}
+	}
+	step, first, count := windowSlots(window)
+	resolution := "hour"
+	from, to := (first-count)*3600, first*3600
+	if step == 60 {
+		resolution = "minute"
+		from, to = (first-count)*60, first*60
+	}
+	b, err := c.storage.SumUsage(ctx, siteID, resolution, from, to)
+	if err != nil {
+		c.log.Warn("site usage: previous summary", "error", err, "site_id", siteID)
+		return Point{}
+	}
+	return pointFromBuckets(&b)
 }

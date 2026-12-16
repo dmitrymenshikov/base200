@@ -30,9 +30,13 @@ type Storage interface {
 	// plus all hourly rows; the collector filters hours by each site's
 	// retention.
 	LoadUsage(ctx context.Context, minutesSince int64) ([]UsageRow, error)
-	// QueryPaths aggregates hourly path rows from fromHour (unix seconds) and
-	// returns up to limit slowest paths with at least minRequests requests.
-	QueryPaths(ctx context.Context, siteID, fromHour, minRequests int64, limit int) ([]PathStat, error)
+	// QueryPaths aggregates hourly path rows of one site in [fromHour, toHour)
+	// (unix seconds) and returns up to limit slowest paths with at least
+	// minRequests requests.
+	QueryPaths(ctx context.Context, siteID, fromHour, toHour, minRequests int64, limit int) ([]PathStat, error)
+	// SumUsage sums site-level buckets of one resolution in [from, to)
+	// (bucket_start unix seconds) — used for previous-period comparisons.
+	SumUsage(ctx context.Context, siteID int64, resolution string, from, to int64) (Buckets, error)
 	// PruneUsage deletes minute rows older than minutesBefore and hour/path
 	// rows older than hoursBefore (global sweep, unix seconds).
 	PruneUsage(ctx context.Context, minutesBefore, hoursBefore int64) error

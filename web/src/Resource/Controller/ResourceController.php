@@ -246,9 +246,17 @@ final class ResourceController extends AbstractPanelController
         $seriesData = $seriesResult['ok'] && \is_array($seriesResult['data']) ? $seriesResult['data'] : [];
         $usagePoints = \is_array($seriesData['points'] ?? null) ? $seriesData['points'] : [];
         $usageSummary = \is_array($seriesData['summary'] ?? null) ? $seriesData['summary'] : [];
+        $usageSummaryPrev = \is_array($seriesData['summary_prev'] ?? null) ? $seriesData['summary_prev'] : [];
         $pathsResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/usage/paths?window='.$usageWindow.'&limit=10');
         $usagePaths = $pathsResult['ok'] && \is_array($pathsResult['data']['paths'] ?? null) ? $pathsResult['data']['paths'] : [];
-        $usageChart = $this->usageChart->build($usagePoints, $usageWindow);
+        $usageChart = $this->usageChart->build($usagePoints, $usageWindow, 600, 100);
+        $usageTrends = [
+            'avg' => $this->usageChart->trend($usageSummary['avg_ms'] ?? 0, $usageSummaryPrev['avg_ms'] ?? 0),
+            'p95' => $this->usageChart->trend($usageSummary['p95_ms'] ?? 0, $usageSummaryPrev['p95_ms'] ?? 0),
+            'max' => $this->usageChart->trend($usageSummary['max_ms'] ?? 0, $usageSummaryPrev['max_ms'] ?? 0),
+            'requests' => $this->usageChart->trend($usageSummary['requests'] ?? 0, $usageSummaryPrev['requests'] ?? 0),
+            '5xx' => $this->usageChart->trend($usageSummary['errors_5xx'] ?? 0, $usageSummaryPrev['errors_5xx'] ?? 0),
+        ];
 
         $response = $this->render('admin/site/detail.html.twig', [
             'active' => 'sites',
@@ -281,6 +289,8 @@ final class ResourceController extends AbstractPanelController
             'usageWindow' => $usageWindow,
             'usageWindows' => $usageWindows,
             'usageSummary' => $usageSummary,
+            'usageSummaryPrev' => $usageSummaryPrev,
+            'usageTrends' => $usageTrends,
             'usageChart' => $usageChart,
             'usagePaths' => $usagePaths,
             'error' => $loaded['ok'] ? null : $loaded['error'],

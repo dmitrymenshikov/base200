@@ -135,21 +135,24 @@ func (s *Store) LoadUsage(ctx context.Context, minutesSince int64) ([]siteusage.
 	return out, rows.Err()
 }
 
-// QueryPaths aggregates hourly path rows of one site from fromHour (unix
-// seconds) and returns up to limit slowest paths (by average time) that saw at
-// least minRequests requests.
-func (s *Store) QueryPaths(ctx context.Context, siteID, fromHour, minRequests int64, limit int) ([]siteusage.PathStat, error) {
+// QueryPaths aggregates hourly path rows of one site in [fromHour, toHour)
+// (unix seconds) and returns up to limit slowest paths (by average time) that
+// saw at least minRequests requests.
+func (s *Store) QueryPaths(ctx context.Context, siteID, fromHour, toHour, minRequests int64, limit int) ([]siteusage.PathStat, error) {
 	if limit <= 0 {
 		limit = 20
+	}
+	if toHour <= 0 {
+		toHour = 1 << 62
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT path, SUM(requests), SUM(errors_5xx), SUM(bytes),
 		SUM(duration_us), MAX(max_us), SUM(upstream_us), GROUP_CONCAT(hits, ',')
 		FROM site_path_usage
-		WHERE site_id = ? AND bucket_start >= ?
+		WHERE site_id = ? AND bucket_start >= ? AND bucket_start < ?
 		GROUP BY path
 		HAVING SUM(requests) >= ?
 		ORDER BY SUM(duration_us) * 1.0 / SUM(requests) DESC
-		LIMIT ?`, siteID, fromHour, minRequests, limit)
+		LIMIT ?`, siteID, fromHour, toHour, minRequests, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -178,6 +181,26 @@ func (s *Store) QueryPaths(ctx context.Context, siteID, fromHour, minRequests in
 		})
 	}
 	return out, rows.Err()
+}
+
+// SumUsage sums site-level buckets of one resolution in [from, to) unix
+// seconds; used for previous-period comparisons.
+func (s *Store) SumUsage(ctx context.Context, siteID int64, resolution string, from, to int64) (siteusage.Buckets, error) {
+	var b siteusage.Buckets
+	var hits string
+	err := s.DB.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(requests), 0), COALESCE(SUM(errors_4xx), 0), COALESCE(SUM(errors_5xx), 0),
+		COALESCE(SUM(bytes), 0), COALESCE(SUM(duration_us), 0), COALESCE(MAX(max_us), 0),
+		COALESCE(SUM(upstream_us), 0), COALESCE(GROUP_CONCAT(hits, ','), '')
+		FROM site_usage_buckets
+		WHERE site_id = ? AND resolution = ? AND bucket_start >= ? AND bucket_start < ?`,
+		siteID, resolution, from, to).Scan(&b.Requests, &b.Errors4xx, &b.Errors5xx, &b.Bytes,
+		&b.DurationMicros, &b.MaxMicros, &b.UpstreamMicros, &hits)
+	if err != nil {
+		return b, err
+	}
+	b.Hist = parseHits(hits)
+	return b, nil
 }
 
 // PruneUsage trims history to the retention horizon: minutes older than

@@ -86,16 +86,19 @@ func (s *Server) siteUsageSeries(w http.ResponseWriter, r *http.Request) {
 	}
 	points := []siteusage.Point{}
 	summary := siteusage.Point{}
+	prevSummary := siteusage.Point{}
 	if s.usage != nil {
 		points = s.usage.Series(id, window)
 		summary = s.usage.Summary(id, window)
+		prevSummary = s.usage.PreviousSummary(r.Context(), id, window)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"site_id":   id,
-		"window":    window,
-		"collector": s.usage != nil,
-		"summary":   summary,
-		"points":    points,
+		"site_id":      id,
+		"window":       window,
+		"collector":    s.usage != nil,
+		"summary":      summary,
+		"summary_prev": prevSummary,
+		"points":       points,
 	})
 }
 

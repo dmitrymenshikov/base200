@@ -63,6 +63,24 @@ final class UsageChart
         ];
     }
 
+    /**
+     * Relative change between the current and the previous window.
+     *
+     * @return array{dir: string, percent: int, available: bool}
+     */
+    public function trend(mixed $current, mixed $previous): array
+    {
+        $cur = (float) $current;
+        $old = (float) $previous;
+        if ($old <= 0.0) {
+            return ['dir' => 'flat', 'percent' => 0, 'available' => false];
+        }
+        $percent = (int) round(($cur - $old) / $old * 100);
+        $dir = $percent > 0 ? 'up' : ($percent < 0 ? 'down' : 'flat');
+
+        return ['dir' => $dir, 'percent' => abs($percent), 'available' => true];
+    }
+
     private function niceScale(float $peak): float
     {
         if ($peak <= 0) {

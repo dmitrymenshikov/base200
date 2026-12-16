@@ -221,7 +221,10 @@ type Point struct {
 	UpstreamAvgMillis float64 `json:"upstream_avg_ms"`
 }
 
-// PathStat is one row of the slow-pages table.
+// PathStat is one row of the slow-pages table. Prev* fields compare the path
+// with the preceding window of the same length; AvgChangePercent is the
+// relative change of the average response time (0 when there is no previous
+// traffic for the path).
 type PathStat struct {
 	Path              string  `json:"path"`
 	Requests          int64   `json:"requests"`
@@ -231,6 +234,9 @@ type PathStat struct {
 	P95Millis         float64 `json:"p95_ms"`
 	MaxMillis         float64 `json:"max_ms"`
 	UpstreamAvgMillis float64 `json:"upstream_avg_ms"`
+	PrevRequests      int64   `json:"prev_requests"`
+	PrevAvgMillis     float64 `json:"prev_avg_ms"`
+	AvgChangePercent  float64 `json:"avg_change_percent"`
 }
 
 func pathStat(path string, b Buckets) PathStat {
