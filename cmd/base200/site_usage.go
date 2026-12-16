@@ -11,7 +11,7 @@ import (
 )
 
 type usageSeriesResponse struct {
-	SiteID string `json:"site_id"`
+	SiteID int64  `json:"site_id"`
 	Window string `json:"window"`
 	Points []struct {
 		Time          string  `json:"time"`
