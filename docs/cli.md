@@ -46,6 +46,7 @@
 | Команда | Назначение |
 |---|---|
 | `base200 site list/create/apply/delete` | виртуальные хосты |
+| `base200 site update <name\|id> --active\|--inactive` | включить/отключить сайт (vhost nginx публикуется или снимается) |
 | `base200 site usage <name\|id> [--window 1h\|24h\|7d\|30d] [--min-requests N] [--limit N]` | скорость ответа сайта (avg/p95/max) и самые медленные страницы; `--output json` отдаёт серию и таблицу целиком |
 | `base200 site create <name> --domain ... --preset ... --php ... --owner ID --php-setting k=v` | создание сайта; владелец один, файлы и группа принадлежат его системному аккаунту (без `--owner` — первый активный администратор) |
 | `base200 preset list/duplicate/delete/restore-defaults` | nginx-пресеты |

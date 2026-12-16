@@ -552,6 +552,14 @@ func (c *Client) ApplySite(id int64) error {
 	return err
 }
 
+// SetSiteActive enables or disables a site (the nginx vhost is published or
+// removed on apply).
+func (c *Client) SetSiteActive(id int64, active bool) error {
+	_, err := c.request(http.MethodPatch, "/api/v1/sites/"+strconv.FormatInt(id, 10),
+		map[string]any{"is_active": active})
+	return err
+}
+
 // ListPresets returns system and custom presets.
 func (c *Client) ListPresets() ([]store.Preset, error) {
 	data, err := c.request(http.MethodGet, "/api/v1/presets", nil)
