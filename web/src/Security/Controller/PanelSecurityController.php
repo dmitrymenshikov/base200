@@ -10,6 +10,7 @@ use App\Security\Model\PanelUser;
 use App\Security\PanelUserProvider;
 use App\Security\Service\ThemePreference;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -51,10 +52,21 @@ final class PanelSecurityController extends AbstractController
             throw $this->createAccessDeniedException('Invalid CSRF token');
         }
         $value = (string) $request->request->get('theme', 'dark');
-        // PdoSessionHandler holds a SQLite RESERVED lock for the whole session;
-        // release it before opening a second connection to panel.db.
-        $request->getSession()?->save();
+        if (!\in_array($value, ['dark', 'light'], true)) {
+            $value = 'dark';
+        }
+        // PdoSessionHandler holds a SQLite write transaction for the whole
+        // session. Close it explicitly before touching panel.db; the session
+        // cookie stays intact and the rest of the request does not need it.
+        if (\PHP_SESSION_ACTIVE === session_status()) {
+            session_write_close();
+        }
         $theme->set($value);
+        $wantsJson = str_contains((string) $request->headers->get('Accept', ''), 'application/json')
+            || $request->isXmlHttpRequest();
+        if ($wantsJson) {
+            return new JsonResponse(['ok' => true, 'theme' => $value]);
+        }
         $returnTo = (string) $request->request->get('return_to', '/');
         if ('' === $returnTo || !str_starts_with($returnTo, '/') || str_starts_with($returnTo, '//')) {
             $returnTo = '/';

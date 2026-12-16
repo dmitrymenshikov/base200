@@ -35,7 +35,7 @@
           <a href="{{ path('panel_site_settings', {id: siteId, tab: tabKey}) }}" class="{{ tabKey == tab ? 'is-active' }}">{{ tabName }}</a>
         {% endfor %}
       {% endfor %}
-      <div class="site-settings__group-title">Разделы</div>
+      <div class="site-settings__group-title">Связанные разделы</div>
       <a href="{{ path('panel_resource_list', {section: 'databases', site: siteId}) }}">Базы данных</a>
       <a href="{{ path('panel_resource_list', {section: 'cron', site: siteId}) }}">Cron</a>
       <a href="{{ path('panel_site_logs', {id: siteId, file: 'access'}) }}">Журналы</a>

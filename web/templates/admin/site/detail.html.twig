@@ -197,10 +197,16 @@
     </a>
 
     <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'compression'}) }}">
-      <div class="card__head"><h2 class="card__title">Производительность</h2><span class="card__sub">сжатие и кэш →</span></div>
+      <div class="card__head"><h2 class="card__title">Сжатие ответов</h2><span class="card__sub">настроить →</span></div>
       <div class="card__body">
-        <div class="kv-row"><span class="u-muted">Сжатие ответов</span><span>{{ gzipOn ? 'включено' : 'выключено' }}</span></div>
-        <div class="kv-row"><span class="u-muted">Кэш статики</span><span>{{ cacheOn ? 'включён, ' ~ cacheExpires : 'выключен' }}</span></div>
+        <div class="kv-row"><span class="u-muted">Сжатие</span><span>{{ gzipOn ? 'включено' : 'выключено' }}</span></div>
+      </div>
+    </a>
+
+    <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'cache'}) }}">
+      <div class="card__head"><h2 class="card__title">Кэширование статики</h2><span class="card__sub">настроить →</span></div>
+      <div class="card__body">
+        <div class="kv-row"><span class="u-muted">Кэш в браузере</span><span>{{ cacheOn ? 'включён, ' ~ cacheExpires : 'выключен' }}</span></div>
       </div>
     </a>
 
@@ -228,7 +234,7 @@
     <a class="card detail-card card--link" href="{{ path('panel_site_settings', {id: siteId, tab: 'sftp'}) }}">
       <div class="card__head"><h2 class="card__title">SFTP</h2><span class="card__sub">доступ к файлам →</span></div>
       <div class="card__body">
-        <div class="hint">Доступ к файлам сайта по SFTP/SSH через владельца сайта.</div>
+        <div class="hint">Файлы сайта по SFTP/SSH через владельца сайта.</div>
       </div>
     </a>
 

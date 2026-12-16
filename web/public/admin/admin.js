@@ -15,7 +15,42 @@
     initFeatureDialog();
     initNavGroups();
     initPasswordReveal();
+    initThemeToggle();
   });
+
+  // Theme is a CSS token switch: apply it to <html> immediately, then persist
+  // per-user preference in the background (POST /theme). Without JS the form
+  // still works as a normal POST + redirect.
+  function initThemeToggle() {
+    var form = document.querySelector('[data-theme-toggle]');
+    if (!form) return;
+    var button = form.querySelector('[data-theme-toggle-button]');
+    var field = form.querySelector('input[name="theme"]');
+    if (!button || !field) return;
+
+    function apply(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      field.value = theme === 'dark' ? 'light' : 'dark';
+      var label = theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';
+      button.setAttribute('title', label);
+      button.setAttribute('aria-label', label);
+    }
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var current = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+      var next = current === 'dark' ? 'light' : 'dark';
+      apply(next);
+      var body = new FormData(form);
+      body.set('theme', next);
+      fetch(form.action, {
+        method: 'POST',
+        body: body,
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' }
+      }).catch(function () { /* the visual switch stays; next page load uses server value */ });
+    });
+  }
 
   // Toggle a password field between masked and visible without any request.
   function initPasswordReveal() {

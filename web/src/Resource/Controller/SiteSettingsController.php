@@ -35,12 +35,13 @@ final class SiteSettingsController extends AbstractPanelController
     ];
 
     private const NAV = [
-        ['title' => '', 'tabs' => ['main' => 'Основные', 'ssl' => 'SSL и HTTPS', 'php' => 'PHP']],
-        ['title' => 'Производительность', 'tabs' => ['compression' => 'Сжатие ответов', 'cache' => 'Кэширование статики']],
-        ['title' => '', 'tabs' => [
-            'security' => 'Защита', 'redirects' => 'Перенаправления', 'errors' => 'Страницы ошибок',
-            'basic-auth' => 'Basic Auth', 'workers' => 'Воркеры', 'connections' => 'Подключения', 'sftp' => 'SFTP',
+        ['title' => 'Сайт', 'tabs' => [
+            'main' => 'Основные', 'ssl' => 'SSL и HTTPS', 'php' => 'PHP',
+            'redirects' => 'Перенаправления', 'errors' => 'Страницы ошибок',
         ]],
+        ['title' => 'Производительность', 'tabs' => ['compression' => 'Сжатие ответов', 'cache' => 'Кэширование статики']],
+        ['title' => 'Безопасность', 'tabs' => ['security' => 'Защита', 'basic-auth' => 'Basic Auth']],
+        ['title' => 'Доступ и интеграции', 'tabs' => ['sftp' => 'SFTP', 'workers' => 'Воркеры', 'connections' => 'Подключения']],
     ];
 
     public function __construct(

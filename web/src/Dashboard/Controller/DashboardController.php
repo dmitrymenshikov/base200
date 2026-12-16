@@ -238,9 +238,11 @@ final class DashboardController extends AbstractPanelController
             return new JsonResponse(['ok' => false, 'error' => 'not authenticated'], 401);
         }
 
-        // PdoSessionHandler holds a SQLite RESERVED lock for the whole session;
-        // release it before opening a second connection to panel.db.
-        $request->getSession()?->save();
+        // PdoSessionHandler holds a SQLite write transaction for the whole
+        // session. Close it explicitly before touching panel.db.
+        if (\PHP_SESSION_ACTIVE === session_status()) {
+            session_write_close();
+        }
 
         $current = $this->currentAttention();
         $settings = $this->settings();
