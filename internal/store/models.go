@@ -122,7 +122,10 @@ type Service struct {
 	PasswordEnc string `json:"-"`
 	Password    string `json:"-"`
 	HasPassword bool   `json:"has_password,omitempty"`
-	Config      string `json:"config"`
+	// Config is derived from the structured fields. It is never returned by
+	// the API and rows written by older versions are cleared by schema v23,
+	// because rendered Redis configs contained requirepass in plaintext.
+	Config string `json:"-"`
 	// Status and Detail are computed at request time from systemd. They are
 	// not stored columns: a down service must be visible even when its DBMS
 	// cannot be reached.

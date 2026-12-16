@@ -36,9 +36,12 @@ func (s *Server) listPresets(w http.ResponseWriter, r *http.Request) {
 	if isAdmin(r) {
 		list, err = s.store.ListPresets(r.Context())
 	} else if p := principalFrom(r); p != nil {
-		list, err = s.store.ListPresetsForUser(r.Context(), p.UserID)
+		// Clients may only use shared presets. Private nginx templates are
+		// never exposed: arbitrary template text means arbitrary directives.
+		list, err = s.store.ListPresetsForUser(r.Context(), 0)
 	} else {
-		list, err = s.store.ListPresets(r.Context())
+		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
@@ -51,8 +54,8 @@ func (s *Server) listPresets(w http.ResponseWriter, r *http.Request) {
 }
 
 // visiblePreset enforces preset scoping. Shared presets are readable by
-// everyone; a private preset answers 404 to anybody but its owner and admins —
-// 403 would confirm that the preset exists.
+// everyone; private presets are visible to administrators only. A missing
+// private preset answers 404, not 403, so its existence is not confirmed.
 func (s *Server) visiblePreset(w http.ResponseWriter, r *http.Request, id int64) (*store.Preset, bool) {
 	p, err := s.store.GetPresetByID(r.Context(), id)
 	if err != nil {
@@ -60,9 +63,6 @@ func (s *Server) visiblePreset(w http.ResponseWriter, r *http.Request, id int64)
 		return nil, false
 	}
 	if isAdmin(r) || p.OwnerID == 0 {
-		return p, true
-	}
-	if principal := principalFrom(r); principal != nil && principal.UserID == p.OwnerID {
 		return p, true
 	}
 	writeError(w, http.StatusNotFound, "not_found", "preset not found")
@@ -83,6 +83,9 @@ func (s *Server) getPreset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createPreset(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	var req presetRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
@@ -103,23 +106,21 @@ func (s *Server) createPreset(w http.ResponseWriter, r *http.Request) {
 			"preset key "+req.Key+" already exists; choose another key")
 		return
 	}
-	// Admin-created presets are shared with every client; a client's preset
-	// belongs to that client only.
-	ownerID := int64(0)
-	if p := principalFrom(r); p != nil && !isAdmin(r) {
-		ownerID = p.UserID
-	}
+	// Administrators create shared presets (owner_id = 0) for every client.
 	p, err := s.store.CreatePreset(r.Context(), req.Key, req.Name, req.Description,
-		req.Category, req.Version, req.Template, req.OriginKey, false, ownerID)
+		req.Category, req.Version, req.Template, req.OriginKey, false, 0)
 	if err != nil {
 		s.writeStoreError(w, err, "preset")
 		return
 	}
-	s.audit(r, "preset.create", "preset:"+p.Key, map[string]any{"id": p.ID, "owner_id": ownerID})
+	s.audit(r, "preset.create", "preset:"+p.Key, map[string]any{"id": p.ID})
 	writeJSON(w, http.StatusCreated, p)
 }
 
 func (s *Server) updatePreset(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	id, ok := parseID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid preset id")
@@ -128,16 +129,6 @@ func (s *Server) updatePreset(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.visiblePreset(w, r, id)
 	if !ok {
 		return
-	}
-	// Shared/system presets are editable by administrators only. A client may
-	// clone one and edit the clone, never the shared template itself.
-	if !isAdmin(r) {
-		principal := principalFrom(r)
-		if principal == nil || p.OwnerID == 0 || p.OwnerID != principal.UserID {
-			writeError(w, http.StatusForbidden, "read_only",
-				"shared presets are read-only; clone the preset and edit the copy")
-			return
-		}
 	}
 	var patch presetPatch
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&patch); err != nil {
@@ -175,6 +166,9 @@ func (s *Server) updatePreset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deletePreset(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	id, ok := parseID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid preset id")
@@ -183,13 +177,6 @@ func (s *Server) deletePreset(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.visiblePreset(w, r, id)
 	if !ok {
 		return
-	}
-	if !isAdmin(r) {
-		principal := principalFrom(r)
-		if principal == nil || p.OwnerID == 0 || p.OwnerID != principal.UserID {
-			writeError(w, http.StatusForbidden, "read_only", "shared presets cannot be deleted")
-			return
-		}
 	}
 	// A system etalon is part of the product: deleting it would silently
 	// change what every new site is built from. Restoring is the only path.
@@ -219,6 +206,9 @@ func (s *Server) deletePreset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) duplicatePreset(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	id, ok := parseID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid preset id")
@@ -236,18 +226,14 @@ func (s *Server) duplicatePreset(w http.ResponseWriter, r *http.Request) {
 		}
 		key = base + "-" + strconv.Itoa(n)
 	}
-	ownerID := int64(0)
-	if principal := principalFrom(r); principal != nil && !isAdmin(r) {
-		ownerID = principal.UserID
-	}
 	dup, err := s.store.CreatePreset(r.Context(), key, p.Name+" (копия)", p.Description,
-		p.Category, p.Version, p.Template, p.Key, false, ownerID)
+		p.Category, p.Version, p.Template, p.Key, false, 0)
 	if err != nil {
 		s.writeStoreError(w, err, "preset")
 		return
 	}
 	s.audit(r, "preset.duplicate", "preset:"+dup.Key, map[string]any{
-		"id": dup.ID, "origin": p.Key, "owner_id": ownerID,
+		"id": dup.ID, "origin": p.Key,
 	})
 	writeJSON(w, http.StatusCreated, dup)
 }

@@ -143,6 +143,13 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		}
 		req.OwnerIDs = []int64{p.UserID}
 	}
+	// Raw nginx directives are an administrator-only escape hatch. A client
+	// with can_create_sites must choose a shared preset and cannot inject
+	// arbitrary server/location blocks into the generated vhost.
+	if !isAdmin(r) && strings.TrimSpace(req.Directives) != "" {
+		writeError(w, http.StatusForbidden, "forbidden", "directives can only be set by an administrator")
+		return
+	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Domain = strings.ToLower(strings.TrimSpace(req.Domain))
 	req.PresetKey = strings.TrimSpace(req.PresetKey)
@@ -178,12 +185,15 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if _, err := s.store.GetPresetByKey(r.Context(), req.PresetKey); err != nil {
+	if preset, err := s.store.GetPresetByKey(r.Context(), req.PresetKey); err != nil {
 		if err == store.ErrNotFound {
 			writeError(w, http.StatusBadRequest, "bad_request", "unknown preset "+req.PresetKey)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	} else if preset.OwnerID != 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "preset "+req.PresetKey+" is not shared")
 		return
 	}
 	if req.PHPVersion == "" {
@@ -360,9 +370,13 @@ func (s *Server) provisionSite(r *http.Request, site *store.Site, indexContent s
 	if err := s.helper.Chown(root, owner, true); err != nil {
 		return fmt.Errorf("set site ownership: %w", err)
 	}
-	// The site owner and the SFTP account share the www-data group, so make
-	// files group-writable to allow editing over SFTP as well as by PHP-FPM.
-	_ = s.helper.Chmod(root, 0o775, 0o664)
+	// The site owner and an owner's extra SFTP logins share the private
+	// primary group of the owner. Other hosting accounts are never in it, so
+	// the site root is not traversable between tenants (0770/0660, no other
+	// bits). nginx (www-data) is added to each owner's group by the helper.
+	if err := s.helper.Chmod(root, 0o770, 0o660); err != nil {
+		return fmt.Errorf("set site modes: %w", err)
+	}
 	return s.applySite(r.Context(), site)
 }
 
@@ -397,6 +411,9 @@ func (s *Server) applySite(ctx context.Context, site *store.Site) error {
 			return fmt.Errorf("unknown preset %q", site.PresetKey)
 		}
 		return err
+	}
+	if p.OwnerID != 0 {
+		return fmt.Errorf("preset %q is private; assign a shared administrator preset to the site", site.PresetKey)
 	}
 	https, certPath, keyPath := false, "", ""
 	if cert, err := s.store.GetSiteCertificate(ctx, site.ID); err == nil && site.HTTPSEnabled {
@@ -461,16 +478,14 @@ func (s *Server) applySite(ctx context.Context, site *store.Site) error {
 	}
 	poolUser, poolGroup := s.siteOwnerAccount(ctx, site.ID)
 	poolConfig := sites.RenderPoolWithEnv(site, s.databaseEnvForSite(ctx, site.ID), poolUser, poolGroup)
-	// Pool files contain decrypted DB_* credentials: never write them
-	// world-readable. The real helper creates them root:www-data 0640.
+	// Pool files contain decrypted DB_* credentials: only the root FPM master
+	// may read them. The real helper creates them root:root 0600.
 	if writer, ok := s.helper.(interface{ WritePrivateConfig(string, string) error }); ok {
 		if err := writer.WritePrivateConfig(poolPath, poolConfig); err != nil {
 			return fmt.Errorf("write php pool: %w", err)
 		}
-	} else if err := s.helper.WriteConfig(poolPath, poolConfig, 0o640); err != nil {
+	} else if err := s.helper.WriteConfig(poolPath, poolConfig, 0o600); err != nil {
 		return fmt.Errorf("write php pool: %w", err)
-	} else if err := s.helper.Chown(poolPath, "www-data", false); err != nil {
-		return fmt.Errorf("set php pool ownership: %w", err)
 	}
 	versionInstalled := false
 	if v, err := s.store.GetPHPVersion(ctx, site.PHPVersion); err == nil && v.Installed {
@@ -633,8 +648,11 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		if _, err := s.store.GetPresetByKey(r.Context(), key); err != nil {
+		if preset, err := s.store.GetPresetByKey(r.Context(), key); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "unknown preset "+key)
+			return
+		} else if preset.OwnerID != 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "preset "+key+" is not shared")
 			return
 		}
 		site.PresetKey = key

@@ -96,7 +96,9 @@ func (s *Server) resolveFilePath(r *http.Request, requested string) (string, []f
 			continue
 		}
 		if real == realRoot || strings.HasPrefix(real, realRoot+string(filepath.Separator)) {
-			return clean, roots, nil
+			// Pass the resolved path to the helper so its O_NOFOLLOW/openat
+			// traversal matches the path we just checked against the roots.
+			return real, roots, nil
 		}
 	}
 	return "", roots, errFileScope

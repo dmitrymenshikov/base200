@@ -195,7 +195,8 @@ final class ResourceRegistry
                         'hint' => 'Доступные переменные: {{.Domain}}, {{.Aliases}}, {{.Root}}, {{.PHPFPM}}, {{.CustomIndex}}, {{.Directives}}, {{.HTTPS}}, {{.HTTPSRedirect}}, {{.HTTP2}}, {{.CertPath}}, {{.KeyPath}}, {{.CanonicalSnippet}}, {{.RedirectSnippet}}, {{.FeatureSnippet}}'],
                 ],
                 'create' => true, 'update' => true, 'delete' => true,
-                'hint' => 'Системные шаблоны удалить нельзя; шаблон, используемый сайтами, тоже защищён. Клиент может только клонировать общий шаблон и менять свою копию.',
+                'admin_only' => true,
+                'hint' => 'Системные шаблоны удалить нельзя; шаблон, используемый сайтами, тоже защищён. Шаблоны — администраторский раздел: клиент выбирает только общий шаблон.',
             ],
             'ssl' => [
                 'title' => 'SSL-сертификаты', 'group' => 'hosting',

@@ -542,7 +542,7 @@ func (c *Client) WriteConfig(path, content string, mode int) error {
 	return err
 }
 
-// WritePrivateConfig atomically writes a root:www-data 0640 file. It is used
+// WritePrivateConfig atomically writes a root:root 0600 file. It is used
 // for php-fpm pool configs that contain decrypted DB_* credentials.
 func (c *Client) WritePrivateConfig(path, content string) error {
 	_, err := c.Call(OpWritePrivateConfig, map[string]string{

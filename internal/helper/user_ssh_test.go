@@ -1,6 +1,10 @@
 package helper
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestConfigureUserSSHRejectsForeignUser(t *testing.T) {
 	if err := configureUserSSH("root", "/root", "", "", true, false); err == nil {
@@ -32,6 +36,25 @@ func TestValidateSSHPublicKey(t *testing.T) {
 		if err := validateSSHPublicKey(key); err == nil {
 			t.Errorf("invalid key accepted: %.40q", key)
 		}
+	}
+}
+
+func TestWriteAuthorizedKeyFileRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "protected")
+	if err := os.WriteFile(target, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "authorized_keys")
+	if err := os.Symlink(target, keyPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	key := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest admin@example"
+	if err := writeAuthorizedKeyFile(keyPath, key, os.Getuid(), os.Getgid(), 0o600); err == nil {
+		t.Fatal("symlinked authorized_keys must be rejected")
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "keep\n" {
+		t.Fatalf("symlink target changed: %q (%v)", data, err)
 	}
 }
 

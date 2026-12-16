@@ -6,7 +6,34 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
+
+func TestFIFOAndIntermediateSymlinkRejectedByOpenNoFollow(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "pipe")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo unavailable: %v", err)
+	}
+	if _, _, err := readNoFollow(fifo, 1024); err == nil {
+		t.Fatal("FIFO must be rejected")
+	}
+	realDir := filepath.Join(dir, "real")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "file"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(dir, "link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, _, err := readNoFollow(filepath.Join(linkDir, "file"), 1024); err == nil {
+		t.Fatal("intermediate directory symlink must be rejected")
+	}
+}
 
 func TestValidatePathSymlinkEscape(t *testing.T) {
 	root := t.TempDir()

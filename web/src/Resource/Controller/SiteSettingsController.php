@@ -99,7 +99,9 @@ final class SiteSettingsController extends AbstractPanelController
                 $this->listFromApi('/api/v1/sites/'.$siteId.'/workers'),
                 static fn (array $row): bool => isset($row['name']),
             ))],
-            'connections' => ['connections' => $this->listFromApi('/api/v1/services/connections')],
+            'connections' => ['connections' => $this->isGranted('ROLE_ADMIN')
+                ? $this->listFromApi('/api/v1/services/connections')
+                : []],
             default => [],
         };
 

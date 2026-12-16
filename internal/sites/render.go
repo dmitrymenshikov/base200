@@ -227,43 +227,54 @@ func featureSnippet(siteName string, features map[string]map[string]string) stri
 	var b strings.Builder
 	if on("gzip") {
 		fmt.Fprintf(&b, "    gzip on;\n    gzip_comp_level %s;\n    gzip_min_length %s;\n",
-			get("gzip", "level", "6"), get("gzip", "min_length", "256"))
+			SafeFeatureInt(get("gzip", "level", "6"), "6", 1, 9),
+			SafeFeatureInt(get("gzip", "min_length", "256"), "256", 0, 1000000))
 		b.WriteString("    gzip_types text/plain text/css application/json application/javascript application/xml;\n")
 	}
 	if on("brotli") {
-		fmt.Fprintf(&b, "    brotli on;\n    brotli_quality %s;\n", get("brotli", "quality", "6"))
+		fmt.Fprintf(&b, "    brotli on;\n    brotli_quality %s;\n",
+			SafeFeatureInt(get("brotli", "quality", "6"), "6", 1, 11))
 	}
 	if on("cache") {
-		fmt.Fprintf(&b, "    expires %s;\n", get("cache", "expires", "1d"))
+		fmt.Fprintf(&b, "    expires %s;\n", SafeFeatureExpires(get("cache", "expires", "1d")))
 	}
 	if on("hotlink") {
-		fmt.Fprintf(&b, "    valid_referers none blocked %s;\n", get("hotlink", "domains", "localhost"))
+		fmt.Fprintf(&b, "    valid_referers none blocked %s;\n",
+			SafeFeatureDomains(get("hotlink", "domains", "localhost")))
 		b.WriteString("    if ($invalid_referer) { return 403; }\n")
 	}
 	if on("error_pages") {
 		fmt.Fprintf(&b, "    error_page 404 %s;\n    error_page 500 502 503 504 %s;\n",
-			get("error_pages", "not_found", "/404.html"), get("error_pages", "server_error", "/50x.html"))
+			SafeFeatureErrorPage(get("error_pages", "not_found", "/404.html"), "/404.html"),
+			SafeFeatureErrorPage(get("error_pages", "server_error", "/50x.html"), "/50x.html"))
 	}
 	if on("ip_whitelist") {
-		for _, ip := range strings.Split(get("ip_whitelist", "list", "127.0.0.1"), ",") {
-			fmt.Fprintf(&b, "    allow %s;\n", strings.TrimSpace(ip))
+		for _, ip := range strings.Split(SafeFeatureIPList(get("ip_whitelist", "list", "127.0.0.1"), "127.0.0.1"), ",") {
+			if ip = strings.TrimSpace(ip); ip != "" {
+				fmt.Fprintf(&b, "    allow %s;\n", ip)
+			}
 		}
 		b.WriteString("    deny all;\n")
 	}
 	if on("ip_blacklist") {
-		for _, ip := range strings.Split(get("ip_blacklist", "list", ""), ",") {
-			fmt.Fprintf(&b, "    deny %s;\n", strings.TrimSpace(ip))
+		for _, ip := range strings.Split(SafeFeatureIPList(get("ip_blacklist", "list", ""), ""), ",") {
+			if ip = strings.TrimSpace(ip); ip != "" {
+				fmt.Fprintf(&b, "    deny %s;\n", ip)
+			}
 		}
 	}
 	if on("rate_limit") {
-		fmt.Fprintf(&b, "    limit_req zone=base200 burst=%s nodelay;\n", get("rate_limit", "burst", "10"))
+		fmt.Fprintf(&b, "    limit_req zone=base200 burst=%s nodelay;\n",
+			SafeFeatureInt(get("rate_limit", "burst", "10"), "10", 1, 1000))
 	}
 	if on("basic_auth") {
 		b.WriteString("    auth_basic \"Restricted\";\n")
 		fmt.Fprintf(&b, "    auth_basic_user_file /etc/nginx/.base200-%s.htpasswd;\n", siteName)
 	}
 	if on("redirect") {
-		fmt.Fprintf(&b, "    return %s %s;\n", get("redirect", "code", "301"), get("redirect", "url", "/"))
+		fmt.Fprintf(&b, "    return %s %s;\n",
+			SafeFeatureRedirectCode(get("redirect", "code", "301")),
+			SafeFeatureRedirectURL(get("redirect", "url", "/")))
 	}
 	if on("maintenance") {
 		b.WriteString("    return 503;\n")
@@ -313,8 +324,17 @@ func redirectSnippet(redirects []store.Redirect) string {
 		if !rule.Enabled || rule.Source == "" || rule.Target == "" {
 			continue
 		}
-		// source/target are validated by the API (no braces, semicolons or
-		// newlines), so they cannot break out of the generated directive.
+		// Rows may predate stricter API validation; never let a stored value
+		// break out of the generated location directive.
+		if len(rule.Source) > 512 || len(rule.Target) > 512 ||
+			!strings.HasPrefix(rule.Source, "/") ||
+			strings.ContainsAny(rule.Source, "\r\n	 ;{}") ||
+			strings.ContainsAny(rule.Target, "\r\n	;{}#") {
+			continue
+		}
+		if rule.Code != 301 && rule.Code != 302 && rule.Code != 307 && rule.Code != 308 {
+			continue
+		}
 		fmt.Fprintf(&b, "    location ^~ %s { return %d %s; }\n", rule.Source, rule.Code, rule.Target)
 	}
 	return b.String()

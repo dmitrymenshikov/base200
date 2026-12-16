@@ -1260,13 +1260,37 @@ func TestServicesAPI(t *testing.T) {
 		t.Fatalf("restart = %d", code)
 	}
 	code, data = env.request(t, http.MethodPatch, "/api/v1/services/redis", "",
-		map[string]any{"port": 6380, "memory_mb": 512})
+		map[string]any{"port": 6380, "memory_mb": 512, "password": "s3cret-pass-123"})
 	if code != http.StatusOK || !strings.Contains(string(data), "6380") {
 		t.Fatalf("config = %d: %s", code, data)
 	}
+	if strings.Contains(string(data), "s3cret-pass-123") || strings.Contains(string(data), "requirepass") ||
+		strings.Contains(string(data), `"config"`) {
+		t.Fatalf("service response leaked config/password: %s", data)
+	}
 	cfg, ok := env.helper.files["/etc/redis/redis.conf"]
-	if !ok || !strings.Contains(string(cfg), "port 6380") {
+	if !ok || !strings.Contains(string(cfg), "port 6380") ||
+		!strings.Contains(string(cfg), "requirepass s3cret-pass-123") {
 		t.Fatalf("redis config = %s", cfg)
+	}
+	stored, err := env.store.GetService(context.Background(), "redis")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Config != "" || stored.Password == "s3cret-pass-123" {
+		t.Fatalf("redis secret persisted in DB: %+v", stored)
+	}
+	// A second update must decrypt the stored password and keep requirepass
+	// in the rendered config (used for rollback as well).
+	code, data = env.request(t, http.MethodPatch, "/api/v1/services/redis", "",
+		map[string]any{"port": 6381})
+	if code != http.StatusOK {
+		t.Fatalf("second config = %d: %s", code, data)
+	}
+	cfg = env.helper.files["/etc/redis/redis.conf"]
+	if !strings.Contains(string(cfg), "port 6381") ||
+		!strings.Contains(string(cfg), "requirepass s3cret-pass-123") {
+		t.Fatalf("redis config after second patch = %s", cfg)
 	}
 }
 
@@ -1299,6 +1323,24 @@ func TestSSLAPI(t *testing.T) {
 	got, _ := env.store.GetCertificate(context.Background(), cert.ID)
 	if got.RenewedAt == "" {
 		t.Fatal("renewed_at not set")
+	}
+}
+
+// Shared Redis/RabbitMQ credentials are server-wide, so clients must never
+// receive them from the connections endpoint.
+func TestServiceConnectionsRequireAdmin(t *testing.T) {
+	env := newTestEnv(t, ModeRemote)
+	hash, _ := auth.HashPassword("client-password")
+	if _, err := env.store.CreateUser(context.Background(), "client1", "c1@example.com", hash, "user"); err != nil {
+		t.Fatal(err)
+	}
+	clientToken := env.login(t, "client1", "client-password")
+	if code, data := env.request(t, http.MethodGet, "/api/v1/services/connections", clientToken, nil); code != http.StatusForbidden {
+		t.Fatalf("client connections = %d: %s, want 403", code, data)
+	}
+	adminToken := env.login(t, "admin", "admin-password")
+	if code, data := env.request(t, http.MethodGet, "/api/v1/services/connections", adminToken, nil); code != http.StatusOK {
+		t.Fatalf("admin connections = %d: %s", code, data)
 	}
 }
 
@@ -1401,87 +1443,42 @@ func mustPresetID(t *testing.T, env *testEnv, key string) int64 {
 	return p.ID
 }
 
-// Presets are owned by their creator: a client sees shared templates plus its
-// own, can clone a shared one, and can never edit or delete another client's.
+// Presets are an administrator-only feature: a client must never control raw
+// nginx template text. Clients only see and select shared (owner_id = 0)
+// presets, and all preset mutations are rejected with 403.
 func TestPresetOwnership(t *testing.T) {
 	env := newTestEnv(t, ModeRemote)
 	hash, _ := auth.HashPassword("client-password")
 	ctx := context.Background()
-	u1, err := env.store.CreateUser(ctx, "client1", "c1@example.com", hash, "user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u2, err := env.store.CreateUser(ctx, "client2", "c2@example.com", hash, "user")
-	if err != nil {
+	if _, err := env.store.CreateUser(ctx, "client1", "c1@example.com", hash, "user"); err != nil {
 		t.Fatal(err)
 	}
 	t1 := env.login(t, "client1", "client-password")
-	t2 := env.login(t, "client2", "client-password")
 
-	code, data := env.request(t, http.MethodPost, "/api/v1/presets", t1, map[string]any{
+	code, _ := env.request(t, http.MethodPost, "/api/v1/presets", t1, map[string]any{
 		"key": "client1-tpl", "name": "Client one", "template": "server {}",
 	})
-	if code != http.StatusCreated {
-		t.Fatalf("client create preset = %d: %s", code, data)
-	}
-	var own store.Preset
-	if err := json.Unmarshal(data, &own); err != nil {
-		t.Fatal(err)
-	}
-	if own.OwnerID != u1.ID {
-		t.Fatalf("owner = %d, want %d", own.OwnerID, u1.ID)
-	}
-
-	// The second client must not see or fetch it.
-	code, data = env.request(t, http.MethodGet, "/api/v1/presets", t2, nil)
-	if code != http.StatusOK || strings.Contains(string(data), "client1-tpl") {
-		t.Fatalf("client2 list leaked a foreign preset: %d %s", code, data)
-	}
-	code, _ = env.request(t, http.MethodGet, "/api/v1/presets/"+strconv.FormatInt(own.ID, 10), t2, nil)
-	if code != http.StatusNotFound {
-		t.Fatalf("foreign preset read = %d, want 404", code)
-	}
-	code, _ = env.request(t, http.MethodPatch, "/api/v1/presets/"+strconv.FormatInt(own.ID, 10), t2,
-		map[string]any{"name": "hijack"})
-	if code != http.StatusNotFound {
-		t.Fatalf("foreign preset patch = %d, want 404", code)
-	}
-
-	// The owner can edit it; a shared/system preset stays read-only.
-	code, _ = env.request(t, http.MethodPatch, "/api/v1/presets/"+strconv.FormatInt(own.ID, 10), t1,
-		map[string]any{"name": "Mine"})
-	if code != http.StatusOK {
-		t.Fatalf("owner patch = %d", code)
-	}
-	shared := mustPresetID(t, env, "default")
-	code, _ = env.request(t, http.MethodPatch, "/api/v1/presets/"+strconv.FormatInt(shared, 10), t1,
-		map[string]any{"name": "nope"})
 	if code != http.StatusForbidden {
-		t.Fatalf("shared preset patch = %d, want 403", code)
+		t.Fatalf("client create preset = %d, want 403", code)
+	}
+
+	shared := mustPresetID(t, env, "default")
+	code, data := env.request(t, http.MethodGet, "/api/v1/presets", t1, nil)
+	if code != http.StatusOK || !strings.Contains(string(data), `"key":"default"`) {
+		t.Fatalf("client list shared presets = %d: %s", code, data)
+	}
+	code, _ = env.request(t, http.MethodPatch, "/api/v1/presets/"+strconv.FormatInt(shared, 10), t1,
+		map[string]any{"template": "server { return 200; }"})
+	if code != http.StatusForbidden {
+		t.Fatalf("client patch preset = %d, want 403", code)
 	}
 	code, _ = env.request(t, http.MethodDelete, "/api/v1/presets/"+strconv.FormatInt(shared, 10), t1, nil)
 	if code != http.StatusForbidden {
-		t.Fatalf("shared preset delete = %d, want 403", code)
+		t.Fatalf("client delete preset = %d, want 403", code)
 	}
-
-	// A client may clone a shared preset; the clone belongs to that client.
-	code, data = env.request(t, http.MethodPost, "/api/v1/presets/"+strconv.FormatInt(shared, 10)+"/duplicate", t1, nil)
-	if code != http.StatusCreated {
-		t.Fatalf("clone = %d: %s", code, data)
-	}
-	var cloned store.Preset
-	if err := json.Unmarshal(data, &cloned); err != nil {
-		t.Fatal(err)
-	}
-	if cloned.OwnerID != u1.ID {
-		t.Fatalf("clone owner = %d, want %d", cloned.OwnerID, u1.ID)
-	}
-	_ = u2
-
-	// The owner can delete an unused private preset.
-	code, _ = env.request(t, http.MethodDelete, "/api/v1/presets/"+strconv.FormatInt(cloned.ID, 10), t1, nil)
-	if code != http.StatusNoContent {
-		t.Fatalf("delete own preset = %d", code)
+	code, _ = env.request(t, http.MethodPost, "/api/v1/presets/"+strconv.FormatInt(shared, 10)+"/duplicate", t1, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("client duplicate preset = %d, want 403", code)
 	}
 }
 

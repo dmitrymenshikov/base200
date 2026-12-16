@@ -162,11 +162,8 @@
             </label>
           {% endfor %}
         </div>
-        <div class="grid-2">
-          <div class="field"><label class="label" for="basic_user">Пользователь Basic Auth</label>
-            <input class="input" id="basic_user" name="basic_user" autocomplete="off"></div>
-          <div class="field"><label class="label" for="basic_password">Пароль Basic Auth</label>
-            <input class="input" id="basic_password" name="basic_password" type="password" autocomplete="new-password"></div>
+        <div class="card__body">
+          <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'basic-auth', site: current_item_id|default(site|default(''))}) }}">Управлять доступом</a>
         </div>
       </div>
       <div class="card__body">

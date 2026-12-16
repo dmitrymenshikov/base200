@@ -33,7 +33,7 @@ final class SiteFeatures
         'ip_whitelist' => 'Пускает на сайт только перечисленные IP-адреса и подсети, всем остальным возвращает 403. Удобно закрыть сайт или админку от внешнего доступа.',
         'ip_blacklist' => 'Запрещает перечисленным IP-адресам и подсетям доступ к сайту; остальные адреса работают как обычно.',
         'rate_limit' => 'Ограничивает частоту запросов с одного IP: не более 10 запросов в секунду плюс заданный burst. Защищает от наплыва запросов и простых DDoS-атак.',
-        'basic_auth' => 'Включает HTTP Basic Auth: пока не введёте логин и пароль, сайт не откроется. Данные хранятся в htpasswd; пароль нигде не показывается — оставьте поле пустым, чтобы не менять сохранённый.',
+        'basic_auth' => 'Включает HTTP Basic Auth. Пользователи и пароли задаются в разделе «Управлять доступом» и хранятся только в виде хешей; в настройках возможности пароль не хранится.',
         'redirect' => 'На все запросы сайта возвращает код перенаправления и адрес назначения. 301/308 — постоянный переход, 302/307 — временный. Для точечных правил используйте раздел «Перенаправления».',
         'maintenance' => 'Временно закрывает сайт: на все запросы возвращается 503 Service Unavailable. Используйте во время обновлений, чтобы посетители видели заглушку вместо недостроенного сайта.',
     ];
@@ -69,10 +69,7 @@ final class SiteFeatures
         'rate_limit' => [
             'burst' => ['label' => 'Burst запросов', 'default' => '10', 'type' => 'number', 'min' => 1, 'max' => 1000],
         ],
-        'basic_auth' => [
-            'user' => ['label' => 'Пользователь', 'default' => '', 'placeholder' => 'Имя пользователя'],
-            'password' => ['label' => 'Пароль', 'default' => '', 'type' => 'password', 'placeholder' => 'Оставьте пустым, чтобы не менять'],
-        ],
+        'basic_auth' => [],
         'redirect' => [
             'code' => ['label' => 'Код ответа', 'default' => '301', 'type' => 'select',
                 'options' => ['301' => '301 — постоянно', '302' => '302 — временно', '307' => '307 — временно', '308' => '308 — постоянно']],
@@ -124,24 +121,24 @@ final class SiteFeatures
             $enabled = \is_bool($value)
                 ? $value
                 : \in_array((string) $value, ['1', 'true', 'on'], true);
-            $settings = $stored[$name] ?? [];
-            unset($settings['enabled']);
+            $storedSettings = $stored[$name] ?? [];
             $sent = \is_array($postedSettings[$name] ?? null) ? $postedSettings[$name] : [];
+            // Rebuild only schema-known settings. This drops legacy basic_auth
+            // user/password keys and any other stale values before sending the
+            // feature to the core.
+            $settings = [];
             foreach (self::SETTINGS[$name] ?? [] as $field => $spec) {
-                if (!\array_key_exists($field, $sent)) {
-                    // Preserve the stored value (or fall back to its default).
-                    if (!isset($settings[$field]) || '' === (string) $settings[$field]) {
-                        $settings[$field] = (string) ($spec['default'] ?? '');
-                    }
+                if (\array_key_exists($field, $sent)) {
+                    $settings[$field] = null === $sent[$field]
+                        ? (string) ($spec['default'] ?? '')
+                        : (string) $sent[$field];
                     continue;
                 }
-                // An empty password field means "leave the stored password".
-                if ('password' === ($spec['type'] ?? '') && (null === $sent[$field] || '' === (string) $sent[$field])) {
+                if (isset($storedSettings[$field]) && '' !== (string) $storedSettings[$field]) {
+                    $settings[$field] = (string) $storedSettings[$field];
                     continue;
                 }
-                $settings[$field] = null === $sent[$field]
-                    ? (string) ($spec['default'] ?? '')
-                    : (string) $sent[$field];
+                $settings[$field] = (string) ($spec['default'] ?? '');
             }
             $features[$name] = ['enabled' => $enabled ? '1' : '0'] + $settings;
         }

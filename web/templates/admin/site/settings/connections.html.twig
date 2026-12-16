@@ -4,7 +4,9 @@
   <div class="card">
     <div class="card__head"><h2 class="card__title">Подключения</h2><span class="card__sub">Redis и RabbitMQ</span></div>
     <div class="card__body">
-      {% if connections is not empty %}
+      {% if not is_granted('ROLE_ADMIN') %}
+        <div class="empty">Логин и пароль Redis/RabbitMQ общие для всего сервера, поэтому подключения доступны только администратору.</div>
+      {% elseif connections is not empty %}
         {% for conn in connections %}
           <div class="conn-item">
             <div class="card__head"><h2 class="card__title">{{ conn.title|default(conn.service) }}</h2><span class="card__sub">{{ conn.service }}</span></div>

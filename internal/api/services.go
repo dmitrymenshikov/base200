@@ -209,6 +209,26 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err, "service")
 		return
 	}
+	// Render the pre-update config from the old structured values: after
+	// schema v23 services.config is not persisted (and used to leak requirepass).
+	oldSvc := *svc
+	if oldSvc.PasswordEnc != "" && s.secrets != nil {
+		if plain, decErr := s.secrets.Decrypt(oldSvc.PasswordEnc); decErr == nil {
+			oldSvc.Password = plain
+		} else if name == "redis" {
+			writeError(w, http.StatusInternalServerError, "internal", "cannot decrypt stored service password")
+			return
+		}
+	}
+	if name == "redis" && oldSvc.PasswordEnc != "" && oldSvc.Password == "" {
+		writeError(w, http.StatusInternalServerError, "internal", "cannot decrypt stored service password")
+		return
+	}
+	oldConfig, err := services.RenderConfig(def, &oldSvc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
 	var patch serviceConfigPatch
 	if err := jsonDecode(w, r, &patch); err != nil {
 		return
@@ -270,6 +290,10 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 			svc.Password = plain
 		}
 	}
+	if name == "redis" && svc.PasswordEnc != "" && svc.Password == "" {
+		writeError(w, http.StatusInternalServerError, "internal", "cannot decrypt stored service password")
+		return
+	}
 	if name == "rabbitmq" && svc.Username == "" && svc.Password != "" {
 		svc.Username = "base200"
 		accountChanged = true
@@ -285,22 +309,31 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	old := svc.Config
-	if err := s.helper.WriteConfig(def.ConfigPath, config, 0o644); err != nil {
+	configMode := 0o644
+	if name == "redis" {
+		// redis.conf may contain requirepass; keep it out of the world-readable set.
+		configMode = 0o640
+	}
+	if err := s.helper.WriteConfig(def.ConfigPath, config, configMode); err != nil {
 		writeError(w, http.StatusBadGateway, "helper_error", err.Error())
 		return
 	}
 	if svc.Installed {
 		if _, err := s.helper.ServiceUnit(svc.Unit, "restart"); err != nil {
-			if old != "" {
-				_ = s.helper.WriteConfig(def.ConfigPath, old, 0o644)
+			if oldConfig != "" {
+				_ = s.helper.WriteConfig(def.ConfigPath, oldConfig, configMode)
 			}
 			_, _ = s.helper.ServiceUnit(svc.Unit, "restart")
 			writeError(w, http.StatusBadGateway, "service_error", err.Error())
 			return
 		}
 	}
-	if err := s.store.UpdateServiceConfig(r.Context(), name, svc.Port, svc.MemoryMB, svc.Bind, config); err != nil {
+	storedConfig := config
+	if name == "redis" {
+		// Schema v23 clears services.config; never re-introduce requirepass.
+		storedConfig = ""
+	}
+	if err := s.store.UpdateServiceConfig(r.Context(), name, svc.Port, svc.MemoryMB, svc.Bind, storedConfig); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
@@ -317,11 +350,10 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 }
 
 // serviceConnections exposes the shared connection details of installed and
-// active Redis/RabbitMQ instances to panel users (clients need them to connect
-// their applications). Passwords are decrypted only for this response.
+// active Redis/RabbitMQ instances. The password is shared by the whole server,
+// so a client must not see it: only administrators may read these credentials.
 func (s *Server) serviceConnections(w http.ResponseWriter, r *http.Request) {
-	if p := principalFrom(r); p == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+	if !s.requireAdmin(w, r) {
 		return
 	}
 	list, err := s.store.ListServices(r.Context())

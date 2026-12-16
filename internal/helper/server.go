@@ -3,6 +3,7 @@ package helper
 import (
 	"bufio"
 	"compress/gzip"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -57,6 +58,9 @@ func (s *Server) Serve() error {
 	}
 	if err := os.Chown(s.socketPath, 0, s.gid); err != nil {
 		return err
+	}
+	if err := s.migrateHostingIsolation(); err != nil {
+		s.log.Warn("hosting isolation migration", "error", err)
 	}
 	s.log.Info("helper listening", "socket", s.socketPath, "allowed_uid", s.uid)
 	for {
@@ -145,39 +149,82 @@ func rejectSymlink(path string) error {
 }
 
 // atomicWrite replaces path with a temp file in the same directory. The
-// rename never follows a symlink at the destination, and rejectSymlink keeps
-// an existing link from being silently replaced by a privileged write.
+// directory is opened component-by-component without following symlinks, and
+// all operations use dirfd/openat/renameat, so swapping a parent directory for
+// a symlink (e.g. a site owner replacing public/) cannot redirect a root write
+// into /etc.
 func atomicWrite(path string, content []byte, mode os.FileMode, uid, gid int) error {
-	if err := rejectSymlink(path); err != nil && !os.IsNotExist(err) {
-		return err
+	dirPath, base := filepath.Dir(path), filepath.Base(path)
+	if base == "." || base == string(filepath.Separator) || base == "" {
+		return fmt.Errorf("invalid write path %q", path)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".base200-*.tmp")
+	dirFile, err := openDirNoFollow(dirPath)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if _, err := tmp.Write(content); err != nil {
-		tmp.Close()
+	dirfd := int(dirFile.Fd())
+	defer dirFile.Close()
+
+	var existing unix.Stat_t
+	if err := unix.Fstatat(dirfd, base, &existing, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+		if existing.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return fmt.Errorf("symlink is not allowed: %s", path)
+		}
+	} else if !errors.Is(err, syscall.ENOENT) {
 		return err
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if uid >= 0 || gid >= 0 {
-		if err := os.Chown(name, uid, gid); err != nil {
+
+	randBytes := make([]byte, 8)
+	var fd int
+	var tmpName string
+	for attempt := 0; attempt < 8; attempt++ {
+		if _, err := rand.Read(randBytes); err != nil {
+			return err
+		}
+		tmpName = ".base200-" + fmt.Sprintf("%x", randBytes) + ".tmp"
+		fd, err = unix.Openat(dirfd, tmpName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, uint32(mode.Perm()))
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EEXIST) {
 			return err
 		}
 	}
-	return os.Rename(name, path)
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = unix.Unlinkat(dirfd, tmpName, 0)
+		}
+	}()
+	if _, err := unix.Write(fd, content); err != nil {
+		_ = unix.Close(fd)
+		return err
+	}
+	if err := unix.Fchmod(fd, uint32(mode.Perm())); err != nil {
+		_ = unix.Close(fd)
+		return err
+	}
+	if uid >= 0 || gid >= 0 {
+		if err := unix.Fchown(fd, uid, gid); err != nil {
+			_ = unix.Close(fd)
+			return err
+		}
+	}
+	if err := unix.Fsync(fd); err != nil {
+		_ = unix.Close(fd)
+		return err
+	}
+	if err := unix.Close(fd); err != nil {
+		return err
+	}
+	if err := unix.Renameat(dirfd, tmpName, dirfd, base); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // readNoFollow reads a managed file with O_NOFOLLOW after an Lstat check, so
@@ -202,8 +249,11 @@ func readNoFollow(path string, limit int) (bool, []byte, error) {
 	return true, data, nil
 }
 
-// openNoFollow opens a regular file without following a symlink in the final
-// path component. Callers validate the path first.
+// openNoFollow opens a regular file while refusing symlinks in every path
+// component. The previous O_NOFOLLOW-only version protected the final entry;
+// an attacker could still swap an intermediate directory for a symlink between
+// validation and open. Opening component-by-component with openat closes that
+// TOCTOU window, and O_NONBLOCK keeps a FIFO from hanging the root helper.
 func openNoFollow(path string) (*os.File, error) {
 	st, err := os.Lstat(path)
 	if err != nil {
@@ -212,11 +262,82 @@ func openNoFollow(path string) (*os.File, error) {
 	if st.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("symlink is not allowed: %s", path)
 	}
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular file: %s", path)
+	}
+	fd, err := openPathNoSymlinks(path, unix.O_RDONLY|unix.O_NONBLOCK)
 	if err != nil {
 		return nil, err
 	}
-	return os.NewFile(uintptr(fd), path), nil
+	f := os.NewFile(uintptr(fd), path)
+	fst, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !fst.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("not a regular file: %s", path)
+	}
+	return f, nil
+}
+
+// openPathNoSymlinks traverses path from / using openat with O_NOFOLLOW on
+// every component. Extra flags are ORed into the final open call.
+func openPathNoSymlinks(path string, flags int) (int, error) {
+	if path == "" || !filepath.IsAbs(path) {
+		return -1, fmt.Errorf("path must be absolute")
+	}
+	clean := filepath.Clean(path)
+	if clean == "/" {
+		return unix.Open("/", flags|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	}
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+	dirfd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			unix.Close(dirfd)
+			return -1, fmt.Errorf("path traversal is not allowed")
+		}
+		final := i == len(parts)-1
+		openFlags := unix.O_CLOEXEC | unix.O_NOFOLLOW
+		if final {
+			openFlags |= flags
+		} else {
+			openFlags |= unix.O_RDONLY | unix.O_DIRECTORY
+		}
+		next, openErr := unix.Openat(dirfd, part, openFlags, 0)
+		unix.Close(dirfd)
+		if openErr != nil {
+			return -1, openErr
+		}
+		dirfd = next
+	}
+	return dirfd, nil
+}
+
+func openDirNoFollow(path string) (*os.File, error) {
+	fd, err := openPathNoSymlinks(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !st.IsDir() {
+		f.Close()
+		return nil, fmt.Errorf("not a directory: %s", path)
+	}
+	return f, nil
 }
 
 // readTailNoFollow returns at most limit bytes from the end of the file and
@@ -234,6 +355,9 @@ func readTailNoFollow(path string, limit int) (bool, []byte, bool, error) {
 	st, err := f.Stat()
 	if err != nil {
 		return false, nil, false, err
+	}
+	if !st.Mode().IsRegular() {
+		return false, nil, false, fmt.Errorf("not a regular file: %s", path)
 	}
 	offset := st.Size() - int64(limit)
 	if offset < 0 {
@@ -497,9 +621,7 @@ func (s *Server) execute(req Request) Response {
 		}}
 	case OpWriteConfig, OpWritePrivateConfig:
 		path := req.Params["path"]
-		if err := ValidatePath(path); err != nil {
-			return Response{OK: false, Error: err.Error()}
-		}
+		private := req.Op == OpWritePrivateConfig
 		content, err := base64.StdEncoding.DecodeString(req.Params["content_b64"])
 		if err != nil {
 			return Response{OK: false, Error: "invalid base64 content"}
@@ -507,16 +629,18 @@ func (s *Server) execute(req Request) Response {
 		if len(content) > 1<<20 {
 			return Response{OK: false, Error: "content too large"}
 		}
+		if err := ValidateWritePath(path, private, content); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
 		mode, uid, gid := 0o640, -1, -1
-		if req.Op == OpWritePrivateConfig {
-			gid = wwwDataGID()
-			if gid < 0 {
-				return Response{OK: false, Error: "www-data group is not available"}
-			}
+		if private {
+			// Pool configs contain decrypted DB_* credentials. Only the FPM
+			// root master needs to read them; site users and nginx must not.
+			mode, uid, gid = 0o600, 0, 0
 		} else {
 			if v := req.Params["mode"]; v != "" {
 				n, err := strconv.ParseInt(v, 8, 32)
-				if err != nil || n < 0 || n > 0o777 {
+				if err != nil || (n != 0o600 && n != 0o640 && n != 0o644) {
 					return Response{OK: false, Error: "invalid mode"}
 				}
 				mode = int(n)
@@ -556,7 +680,7 @@ func (s *Server) execute(req Request) Response {
 		}}
 	case OpReadFile:
 		path := req.Params["path"]
-		if err := ValidatePath(path); err != nil {
+		if err := ValidateReadPath(path); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
 		if req.Params["tail"] == "1" {
@@ -589,7 +713,7 @@ func (s *Server) execute(req Request) Response {
 		}}
 	case OpListDir:
 		path := req.Params["path"]
-		if err := ValidatePath(path); err != nil {
+		if err := ValidateReadPath(path); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
 		entries, err := readDirEntries(path)
@@ -605,7 +729,7 @@ func (s *Server) execute(req Request) Response {
 		}}
 	case OpDirSize:
 		path := req.Params["path"]
-		if err := ValidatePath(path); err != nil {
+		if err := ValidateReadPath(path); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
 		total, err := dirSizeTree(path)
@@ -634,16 +758,16 @@ func (s *Server) execute(req Request) Response {
 		return Response{OK: true, Data: map[string]string{"path": path}}
 	case OpChmod:
 		path := req.Params["path"]
-		if err := ValidatePath(path); err != nil {
+		dirMode, err1 := strconv.ParseUint(req.Params["dir_mode"], 8, 32)
+		fileMode, err2 := strconv.ParseUint(req.Params["file_mode"], 8, 32)
+		if err1 != nil || err2 != nil {
+			return Response{OK: false, Error: "invalid chmod mode"}
+		}
+		if err := ValidateChmodPath(path, dirMode, fileMode); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
 		if err := rejectSymlink(path); err != nil {
 			return Response{OK: false, Error: err.Error()}
-		}
-		dirMode, err1 := strconv.ParseUint(req.Params["dir_mode"], 8, 32)
-		fileMode, err2 := strconv.ParseUint(req.Params["file_mode"], 8, 32)
-		if err1 != nil || err2 != nil || dirMode > 0o777 || fileMode > 0o777 {
-			return Response{OK: false, Error: "invalid chmod mode"}
 		}
 		err := filepath.Walk(path, func(p string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil {
@@ -883,14 +1007,8 @@ func (s *Server) execute(req Request) Response {
 			if _, err := user.Lookup(username); err == nil {
 				return Response{OK: false, Error: fmt.Sprintf("UNIX user %s already exists", username)}
 			}
-			{
-				out, err := exec.Command("/usr/sbin/useradd", "--system",
-					"--no-create-home", "--shell", "/usr/sbin/nologin",
-					"--gid", "sftpusers", "--groups", "www-data",
-					"--home-dir", home, username).CombinedOutput()
-				if err != nil {
-					return Response{OK: false, Error: strings.TrimSpace(string(out))}
-				}
+			if err := createHostingUser(username, home); err != nil {
+				return Response{OK: false, Error: err.Error()}
 			}
 			if password := req.Params["password"]; password != "" {
 				// chpasswd reads "user:password" from stdin, so the secret
@@ -1251,6 +1369,9 @@ func (s *Server) execute(req Request) Response {
 		return Response{OK: true, Data: map[string]string{"output": string(out)}}
 	case OpBackupCreate:
 		kind := req.Params["kind"]
+		if kind != "sites" && kind != "panel" {
+			return Response{OK: false, Error: "backup kind must be sites or panel"}
+		}
 		name := req.Params["name"]
 		if err := ValidateBackupName(name); err != nil {
 			return Response{OK: false, Error: err.Error()}
@@ -1339,40 +1460,29 @@ func (s *Server) execute(req Request) Response {
 		_ = os.Remove(tarPath)
 		_ = os.Chown(archive, 0, s.gid)
 		_ = os.Chmod(archive, 0o640)
-		data, err := os.ReadFile(archive)
+		f, err := os.Open(archive)
 		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
-		sum := fmt.Sprintf("%x", sha256.Sum256(data))
+		hasher := sha256.New()
+		size, copyErr := io.Copy(hasher, f)
+		closeErr := f.Close()
+		if copyErr != nil {
+			return Response{OK: false, Error: copyErr.Error()}
+		}
+		if closeErr != nil {
+			return Response{OK: false, Error: closeErr.Error()}
+		}
+		sum := fmt.Sprintf("%x", hasher.Sum(nil))
 		return Response{OK: true, Data: map[string]string{
-			"path": archive, "size": strconv.Itoa(len(data)), "checksum": sum,
+			"path": archive, "size": strconv.FormatInt(size, 10), "checksum": sum,
 		}}
 	case OpBackupRestore:
 		path := req.Params["path"]
-		if err := ValidateBackupPath(path); err != nil {
+		if err := s.restoreSiteBackup(req.Params["kind"], path); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
-		dir := filepath.Dir(path)
-		tarPath := filepath.Join(dir, "restore.tar")
-		if strings.HasSuffix(path, ".tar.zst") {
-			// Archives made by older versions still need zstd to be opened.
-			out, err := exec.Command("/usr/bin/zstd", "-d", "-o", tarPath, path).CombinedOutput()
-			if err != nil {
-				return Response{OK: false, Error: strings.TrimSpace(string(out))}
-			}
-		} else if err := gunzipFile(path, tarPath); err != nil {
-			return Response{OK: false, Error: err.Error()}
-		}
-		defer os.Remove(tarPath)
-		target := "/var/www"
-		if req.Params["kind"] == "panel" {
-			target = "/"
-		}
-		out, err := exec.Command("/bin/tar", "-xf", tarPath, "-C", target).CombinedOutput()
-		if err != nil {
-			return Response{OK: false, Error: strings.TrimSpace(string(out))}
-		}
-		return Response{OK: true, Data: map[string]string{"restored_to": target}}
+		return Response{OK: true, Data: map[string]string{"restored_to": "/var/www"}}
 	case OpBackupDelete:
 		path := req.Params["path"]
 		if err := ValidateBackupPath(path); err != nil {
@@ -1396,13 +1506,13 @@ func (s *Server) execute(req Request) Response {
 		return s.executeBasicAuthHash(req.Params)
 	case OpMkdir:
 		path := req.Params["path"]
-		if err := ValidatePath(path); err != nil {
+		if err := ValidateMkdirPath(path); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
 		mode := 0o750
 		if v := req.Params["mode"]; v != "" {
 			n, err := strconv.ParseInt(v, 8, 32)
-			if err != nil {
+			if err != nil || (n != 0o700 && n != 0o750 && n != 0o755) {
 				return Response{OK: false, Error: "invalid mode"}
 			}
 			mode = int(n)

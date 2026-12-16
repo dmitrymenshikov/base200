@@ -21,9 +21,16 @@ type DirEntry struct {
 	ModTime string `json:"mod_time"`
 }
 
-// readDirEntries lists one validated directory without following entries.
+// readDirEntries lists one validated directory without following symlinks.
+// It opens the directory through openat(...O_NOFOLLOW) on every component so a
+// swapped parent directory cannot redirect the listing to another tenant.
 func readDirEntries(path string) ([]DirEntry, error) {
-	items, err := os.ReadDir(path)
+	dir, err := openDirNoFollow(path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	items, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, err
 	}

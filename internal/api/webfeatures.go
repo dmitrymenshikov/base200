@@ -36,75 +36,26 @@ func (s *Server) getSiteFeatures(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []store.Feature{}
 	}
+	sanitizeFeatureList(list)
 	writeJSON(w, http.StatusOK, list)
 }
 
-// validateFeatureSettings fills defaults and rejects values that would make
-// `nginx -t` fail. The settings map is mutated in place before it is stored.
+// sanitizeFeatureList keeps legacy plaintext Basic Auth credentials out of API
+// responses even if an older database somehow still contains them.
+func sanitizeFeatureList(list []store.Feature) {
+	for i := range list {
+		if list[i].Feature == "basic_auth" {
+			delete(list[i].Settings, "user")
+			delete(list[i].Settings, "password")
+		}
+	}
+}
+
+// validateFeatureSettings fills defaults and rejects values that could inject
+// nginx directives or make `nginx -t` fail. The settings map is mutated in
+// place before it is stored.
 func validateFeatureSettings(name string, settings map[string]string) error {
-	number := func(key string, min, max int, fallback string) error {
-		raw := strings.TrimSpace(settings[key])
-		if raw == "" {
-			settings[key] = fallback
-
-			return nil
-		}
-		value, err := strconv.Atoi(raw)
-		if err != nil || value < min || value > max {
-			return fmt.Errorf("%s.%s: expected an integer %d..%d", name, key, min, max)
-		}
-		settings[key] = strconv.Itoa(value)
-
-		return nil
-	}
-	switch name {
-	case "gzip":
-		if err := number("level", 1, 9, "6"); err != nil {
-			return err
-		}
-		if err := number("min_length", 0, 1000000, "256"); err != nil {
-			return err
-		}
-	case "brotli":
-		if err := number("quality", 1, 11, "6"); err != nil {
-			return err
-		}
-	case "rate_limit":
-		if err := number("burst", 1, 1000, "10"); err != nil {
-			return err
-		}
-	case "cache":
-		if strings.TrimSpace(settings["expires"]) == "" {
-			settings["expires"] = "1d"
-		}
-	case "hotlink":
-		if strings.TrimSpace(settings["domains"]) == "" {
-			settings["domains"] = "localhost"
-		}
-	case "error_pages":
-		for key, fallback := range map[string]string{"not_found": "/404.html", "server_error": "/50x.html"} {
-			value := strings.TrimSpace(settings[key])
-			if value == "" {
-				settings[key] = fallback
-				continue
-			}
-			if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "\r\n{};\"'\\") {
-				return fmt.Errorf("error_pages.%s: expected an absolute URL path", key)
-			}
-		}
-	case "redirect":
-		code := strings.TrimSpace(settings["code"])
-		if code == "" {
-			settings["code"] = "301"
-		} else if code != "301" && code != "302" && code != "307" && code != "308" {
-			return fmt.Errorf("redirect.code: expected 301, 302, 307 or 308")
-		}
-		if strings.TrimSpace(settings["url"]) == "" {
-			settings["url"] = "/"
-		}
-	}
-
-	return nil
+	return sites.NormalizeFeatureSettings(name, settings)
 }
 
 func (s *Server) setSiteFeatures(w http.ResponseWriter, r *http.Request) {
@@ -141,17 +92,11 @@ func (s *Server) setSiteFeatures(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		enabled := settings["enabled"] == "1" || settings["enabled"] == "true"
-		if enabled && name == "basic_auth" {
-			user, password := settings["user"], settings["password"]
-			if user == "" || len(password) < 6 {
-				writeError(w, http.StatusBadRequest, "bad_request", "basic_auth needs user and password (>=6 chars)")
-				return
-			}
-			path := fmt.Sprintf("/etc/nginx/.base200-%s.htpasswd", site.Name)
-			if err := s.helper.WriteBasicAuthFile(path, user, password); err != nil {
-				writeError(w, http.StatusBadGateway, "helper_error", err.Error())
-				return
-			}
+		if name == "basic_auth" {
+			// Credentials belong to basic_auth_users (hashed); never persist
+			// the legacy plaintext user/password in site_features.
+			delete(settings, "user")
+			delete(settings, "password")
 		}
 		if enabled && name == "rate_limit" {
 			zone := "limit_req_zone $binary_remote_addr zone=base200:10m rate=10r/s;\n"
@@ -164,26 +109,20 @@ func (s *Server) setSiteFeatures(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "internal", err.Error())
 			return
 		}
+		if name == "basic_auth" && enabled {
+			if err := s.rewriteBasicAuth(r, site); err != nil {
+				writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+				return
+			}
+		}
 	}
 	if err := s.applySite(r.Context(), site); err != nil {
 		writeError(w, http.StatusBadGateway, "apply_failed", err.Error())
 		return
 	}
-	// Never write the submitted basic-auth password into the audit log.
-	safeFeatures := map[string]map[string]string{}
-	for name, settings := range req.Features {
-		safe := map[string]string{}
-		for key, value := range settings {
-			if name == "basic_auth" && key == "password" {
-				safe[key] = "***"
-				continue
-			}
-			safe[key] = value
-		}
-		safeFeatures[name] = safe
-	}
-	s.audit(r, "site.features.update", "site:"+site.Name, map[string]any{"features": safeFeatures})
+	s.audit(r, "site.features.update", "site:"+site.Name, map[string]any{"features": req.Features})
 	list, _ := s.store.ListSiteFeatures(r.Context(), id)
+	sanitizeFeatureList(list)
 	writeJSON(w, http.StatusOK, list)
 }
 

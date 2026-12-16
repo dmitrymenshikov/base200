@@ -46,6 +46,7 @@ PANEL_IP="${BASE200_PANEL_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 [[ -n "$PANEL_IP" ]] || PANEL_IP="127.0.0.1"
 # Cleanup state is global so EXIT/INT/TERM can always undo it.
 WORKDIR=''
+ENV_LOCAL_TMP=''
 SPIN_PID=''
 UI_OLDSTTY=''
 local_file() { [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/$1" ]]; }
@@ -238,6 +239,7 @@ cleanup() {
     SPIN_PID=''
   fi
   [[ -n "$WORKDIR" ]] && rm -rf "$WORKDIR"
+  [[ -n "${ENV_LOCAL_TMP:-}" ]] && rm -f "$ENV_LOCAL_TMP"
   if [[ -n "$LOG_FILE" ]]; then
     if [[ $rc -ne 0 ]]; then
       # Keep the log on failure: a silent PHP fallback or a dpkg lock is
@@ -731,6 +733,7 @@ case "$(uname -m)" in
   arm64|aarch64) ARCH=arm64 ;;
   *) die "unsupported architecture $(uname -m)" ;;
 esac
+WEB_ARCHIVE="base200-web-${ARCH}.tar.gz"
 
 # verify_release_signature SUMS SIG — 0 ok, 1 no signature file, 2 mismatch,
 # 3 openssl unavailable. The mirror is not trusted: SHA256SUMS alone proves
@@ -800,26 +803,42 @@ elif [[ $downloaded -eq 1 ]] && command -v curl >/dev/null 2>&1 && \
 else
   rm -f "${WORKDIR}/SHA256SUMS"
 fi
+if [[ ! -f "${WORKDIR}/SHA256SUMS" && $downloaded -eq 1 ]]; then
+  die "SHA256SUMS недоступен на ${MIRROR}: для сетевой установки контрольные суммы обязательны"
+fi
+# Local files next to install.sh are trusted only when the directory itself is
+# root-owned and cannot be modified by another local user (a /tmp copy is a
+# classic binary-planting vector).
+if [[ $downloaded -eq 0 && -n "$SCRIPT_DIR" && -z "$INSECURE_NO_SIGNATURE" ]]; then
+  if [[ "$(stat -c '%u %a' "$SCRIPT_DIR" 2>/dev/null)" != "0 "* ]] || \
+     [[ $(( 8#$(stat -c '%a' "$SCRIPT_DIR") & 8#022 )) -ne 0 ]]; then
+    die "локальные файлы в ${SCRIPT_DIR} не внушают доверия (каталог должен принадлежать root и не быть доступен на запись group/other); используйте подписанное https-зеркало или --insecure-no-signature для dev"
+  fi
+fi
 if [[ -f "${WORKDIR}/SHA256SUMS" ]]; then
   # Keep the signed bytes before the architecture filtering below rewrites the
   # file: the signature covers the published SHA256SUMS, not our local subset.
   cp "${WORKDIR}/SHA256SUMS" "${WORKDIR}/SHA256SUMS.orig"
-  # Release SHA256SUMS lists both architectures (base200-amd64, ...-arm64),
-  # while downloaded binaries are stored without the suffix. Keep only the
-  # lines for the current architecture and strip the suffix for verification.
-  if awk -v arch="${ARCH}" '$2 ~ ("-" arch "$") { found = 1 } END { exit !found }' \
+  # Release SHA256SUMS lists both architectures (base200-amd64, ...-arm64)
+  # and the web archive. Keep only the entries for the current architecture,
+  # strip the binary suffix for verification, and keep the web archive name.
+  if awk -v arch="${ARCH}" -v web="${WEB_ARCHIVE}" '$2 ~ ("-" arch "$") || $2 == web { found = 1 } END { exit !found }' \
        "${WORKDIR}/SHA256SUMS"; then
-    awk -v arch="${ARCH}" '$2 ~ ("-" arch "$") {
-      name = $2; sub("-" arch "$", "", name); print $1 "  " name
-    }' "${WORKDIR}/SHA256SUMS" > "${WORKDIR}/SHA256SUMS.local"
+    awk -v arch="${ARCH}" -v web="${WEB_ARCHIVE}" '
+      $2 ~ ("-" arch "$") {
+        name = $2; sub("-" arch "$", "", name); print $1 "  " name; next
+      }
+      $2 == web { print $1 "  " $2 }
+    ' "${WORKDIR}/SHA256SUMS" > "${WORKDIR}/SHA256SUMS.local"
   else
     cp "${WORKDIR}/SHA256SUMS" "${WORKDIR}/SHA256SUMS.local"
   fi
   mv "${WORKDIR}/SHA256SUMS.local" "${WORKDIR}/SHA256SUMS"
   say "проверяем контрольные суммы"
-  (cd "$WORKDIR" && sha256sum -c SHA256SUMS) || die "binary checksum verification failed"
-elif [[ $downloaded -eq 1 ]]; then
-  warn "SHA256SUMS недоступен на ${MIRROR} — бинарники не проверены"
+  grep -v "  ${WEB_ARCHIVE}$" "${WORKDIR}/SHA256SUMS" > "${WORKDIR}/SHA256SUMS.bin" || true
+  if [[ -s "${WORKDIR}/SHA256SUMS.bin" ]]; then
+    (cd "$WORKDIR" && sha256sum -c SHA256SUMS.bin) || die "binary checksum verification failed"
+  fi
 fi
 # --- Signature -------------------------------------------------------------
 # An https mirror must serve a signed SHA256SUMS: otherwise a compromised host
@@ -872,6 +891,10 @@ if ! id -u base200 >/dev/null 2>&1; then
 fi
 install -d -o root   -g base200 -m 0750 /etc/base200
 install -d -o base200 -g base200 -m 0750 /var/lib/base200
+# Root-only scratch area for `base200 update` staging and backups. Keeping it
+# outside the base200-owned state directory prevents a compromised panel UID
+# from swapping artifacts between checksum verification and installation.
+install -d -o root -g root -m 0700 /var/lib/base200-updates
 install -d -o base200 -g base200 -m 0750 /var/log/base200
 install -d -o base200 -g base200 -m 0750 /run/base200
 # /run is tmpfs: recreate the directory with the right owner at every boot,
@@ -1010,11 +1033,13 @@ php_repo_setup() {
   fi
   say "подключаем репозиторий PHP packages.sury.org"
   DEBIAN_FRONTEND=noninteractive apt-get install "${APT_OPTS[@]}" ca-certificates curl gnupg || return 1
-  local keyring=/tmp/debsuryorg-archive-keyring.deb
-  curl -fsSL --retry 3 --max-time 60 \
-    https://packages.sury.org/debsuryorg-archive-keyring.deb -o "$keyring" || return 1
-  DEBIAN_FRONTEND=noninteractive dpkg -i "$keyring" >/dev/null 2>&1 || return 1
-  rm -f "$keyring"
+  local keyring_dir keyring
+  keyring_dir="$(mktemp -d)" || return 1
+  keyring="${keyring_dir}/debsuryorg-archive-keyring.deb"
+  curl -fsSL --retry 3 --max-time 60 --proto '=https' \
+    https://packages.sury.org/debsuryorg-archive-keyring.deb -o "$keyring" || { rm -rf "$keyring_dir"; return 1; }
+  DEBIAN_FRONTEND=noninteractive dpkg -i "$keyring" >/dev/null 2>&1 || { rm -rf "$keyring_dir"; return 1; }
+  rm -rf "$keyring_dir"
   local codename
   codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-noble}")"
   cat >/etc/apt/sources.list.d/php.sources <<EOF
@@ -1274,27 +1299,66 @@ WEB_ARCHIVE="base200-web-${ARCH}.tar.gz"
 step "Установка веб-панели (системный сайт)"
 install -d -o root -g root -m 0755 "$(dirname "$WEB_ROOT")"
 install -d -o base200 -g base200 -m 0755 "$WEB_ROOT"
-# Reject archives with absolute paths or ".." before extracting anything.
-web_archive_safe() {
+verify_web_archive() {
   local archive="$1"
-  tar -tzf "$archive" 2>/dev/null | grep -Eq '(^/|(^|/)\.\.(/|$))' && return 1
+  if [[ -f "${WORKDIR}/SHA256SUMS" ]]; then
+    local expected actual
+    expected="$(awk -v n="${WEB_ARCHIVE}" '$2 == n { print $1; exit }' "${WORKDIR}/SHA256SUMS")"
+    [[ -n "$expected" ]] || die "в SHA256SUMS нет контрольной суммы для ${WEB_ARCHIVE}"
+    actual="$(sha256sum "$archive" | awk '{print $1}')"
+    [[ "$actual" == "$expected" ]] || die "контрольная сумма ${WEB_ARCHIVE} не совпала"
+  elif [[ $downloaded -eq 1 ]]; then
+    die "SHA256SUMS отсутствует: веб-архив ${WEB_ARCHIVE} не проверен"
+  fi
+}
+# Reject archives with absolute paths, "..", or non-regular entries (symlinks,
+# hardlinks, devices) before extracting anything. Extraction goes into a fresh
+# root-owned staging directory, never over a base200-owned tree.
+web_archive_safe() {
+  local archive="$1" list
+  list="$(mktemp)" || return 1
+  if ! tar -tzf "$archive" > "$list" 2>/dev/null; then
+    rm -f "$list"
+    return 1
+  fi
+  if grep -Eq '(^/|(^|/)\.\.(/|$))' "$list"; then
+    rm -f "$list"
+    return 1
+  fi
+  rm -f "$list"
+  if tar -tvzf "$archive" 2>/dev/null | awk '{ print substr($1,1,1) }' | grep -Eq '^[^d-]'; then
+    return 1
+  fi
   return 0
 }
 unpack_web_archive() {
-  local archive="$1"
-  web_archive_safe "$archive" || die "веб-архив содержит небезопасные пути: $archive"
+  local archive="$1" stage
+  web_archive_safe "$archive" || die "веб-архив содержит небезопасные пути или ссылки: $archive"
+  [[ ! -L "$WEB_ROOT" ]] || die "каталог веб-панели не должен быть символической ссылкой: $WEB_ROOT"
+  stage="$(mktemp -d "$(dirname "$WEB_ROOT")/.base200-web-stage.XXXXXX")" || die "не удалось создать staging для веб-панели"
+  chmod 0700 "$stage"
   # The archive is built by CI with root-owned files: never trust its owners.
-  tar --no-same-owner -xzf "$archive" -C "$WEB_ROOT" || die "не удалось распаковать $archive"
+  if ! tar --no-same-owner -xzf "$archive" -C "$stage"; then
+    rm -rf "$stage"
+    die "не удалось распаковать $archive"
+  fi
+  chmod -R u-s,g-s "$stage" || true
+  rm -rf "$WEB_ROOT"
+  mv "$stage" "$WEB_ROOT" || { rm -rf "$stage"; die "не удалось заменить $WEB_ROOT"; }
 }
 web_ready=0
 if local_file "$WEB_ARCHIVE"; then
+  verify_web_archive "${SCRIPT_DIR}/${WEB_ARCHIVE}"
   unpack_web_archive "${SCRIPT_DIR}/${WEB_ARCHIVE}" && web_ready=1
 elif local_file "web.tar.gz"; then
+  verify_web_archive "${SCRIPT_DIR}/web.tar.gz"
   unpack_web_archive "${SCRIPT_DIR}/web.tar.gz" && web_ready=1
 elif copy_mirror "$WEB_ARCHIVE" "${WORKDIR}/web.tar.gz"; then
+  verify_web_archive "${WORKDIR}/web.tar.gz"
   unpack_web_archive "${WORKDIR}/web.tar.gz" && web_ready=1
 elif command -v curl >/dev/null 2>&1 && \
      curl -fsSL --max-time 180 "${MIRROR%/}/${WEB_ARCHIVE}" -o "${WORKDIR}/web.tar.gz"; then
+  verify_web_archive "${WORKDIR}/web.tar.gz"
   unpack_web_archive "${WORKDIR}/web.tar.gz" && web_ready=1
 fi
 # Development path: sources next to install.sh, dependencies built locally.
@@ -1376,7 +1440,12 @@ else
   [[ -n "$PANEL_DOMAIN" ]] || PANEL_DOMAIN="panel.$(hostname -f 2>/dev/null || hostname)"
   PANEL_REGEX="^$(printf '%s' "$PANEL_DOMAIN" | sed 's/\./\\./g')$"
   APP_SECRET="$(openssl rand -hex 24 2>/dev/null || head -c 24 /dev/urandom | base64 | tr -d '/+=' )"
-  cat >"$WEB_ROOT/.env.local" <<EOF
+  # Write the secret-bearing env into a root-owned temp file; it is moved into
+  # the webroot only after the web tree is prepared, replacing any symlink
+  # atomically instead of following it.
+  ENV_LOCAL_TMP="$(mktemp /etc/base200/.env.local.XXXXXX)" || die "не удалось создать временный .env.local"
+  chmod 0600 "$ENV_LOCAL_TMP"
+  cat >"$ENV_LOCAL_TMP" <<EOF
 APP_ENV=prod
 APP_SECRET=${APP_SECRET}
 PANEL_HOST=${PANEL_DOMAIN}
@@ -1386,8 +1455,8 @@ CORE_API_SOCKET=/run/base200/api.sock
 PANEL_DATABASE_URL=sqlite:////var/lib/base200/panel.db
 PANEL_SESSION_DSN=sqlite:/var/lib/base200/panel.db
 EOF
-  # Ownership/mode are set after the recursive chmod below: a+rX would
-  # otherwise make the APP_SECRET world-readable again.
+  chown base200:base200 "$ENV_LOCAL_TMP"
+  chmod 0640 "$ENV_LOCAL_TMP"
 
   # The panel pool must exist in exactly one PHP version. After switching the
   # panel PHP (e.g. the old 8.3 fallback replaced by the requested 8.4) a stale
@@ -1551,11 +1620,19 @@ server {
 EOF
   fi
 
-  chown -R base200:base200 "$WEB_ROOT" || die "chown $WEB_ROOT failed"
-  chmod -R a+rX "$WEB_ROOT" || die "chmod $WEB_ROOT failed"
-  # Secrets must be tightened *after* the recursive chmod above.
-  chown base200:base200 "$WEB_ROOT/.env.local" && chmod 0640 "$WEB_ROOT/.env.local" || \
-    die "не удалось защитить $WEB_ROOT/.env.local"
+  # Web code stays root-owned (base200 may only read it); only var/ and
+  # .env.local are writable/readable by the panel service. This prevents a
+  # compromised panel process from planting symlinks that a later root update
+  # or chown/chmod would follow.
+  chown -R root:root "$WEB_ROOT" || die "chown $WEB_ROOT failed"
+  chmod -R a+rX,go-w "$WEB_ROOT" || die "chmod $WEB_ROOT failed"
+  install -d -o base200 -g base200 -m 0750 "$WEB_ROOT/var"
+  chown base200:base200 "$WEB_ROOT/var"
+  # Seal the env file last: mv replaces a symlink rather than following it and
+  # no chown/chmod follows the move.
+  mv -f "$ENV_LOCAL_TMP" "$WEB_ROOT/.env.local" || die "не удалось защитить $WEB_ROOT/.env.local"
+  ENV_LOCAL_TMP=''
+  [[ -f "$WEB_ROOT/bin/console" && ! -L "$WEB_ROOT/bin/console" ]] || die "$WEB_ROOT/bin/console отсутствует или является ссылкой"
   chmod 0755 "$WEB_ROOT/bin/console"
   # A fresh package must not reuse a compiled container from another config.
   rm -rf "$WEB_ROOT/var/cache"

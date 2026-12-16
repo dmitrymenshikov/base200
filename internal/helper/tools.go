@@ -3,6 +3,7 @@ package helper
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/dmitrymenshikov/base200/internal/tools"
 )
@@ -55,10 +56,14 @@ func installComposer() (string, error) {
 	if php == "" {
 		return "", fmt.Errorf("no PHP CLI found for Composer")
 	}
-	setup := "/tmp/base200-composer-setup.php"
-	defer os.Remove(setup)
+	dir, err := os.MkdirTemp("", "base200-composer-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	setup := filepath.Join(dir, "setup.php")
 	if err := runFixed("/usr/bin/curl", "-fsSL", "--retry", "3", "--max-time", "120",
-		"https://getcomposer.org/installer", "-o", setup); err != nil {
+		"--proto", "=https", "https://getcomposer.org/installer", "-o", setup); err != nil {
 		return "", fmt.Errorf("download Composer installer: %w", err)
 	}
 	if err := runFixed(php, setup, "--install-dir=/usr/local/bin",

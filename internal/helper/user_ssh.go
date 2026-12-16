@@ -57,6 +57,9 @@ func configureUserSSH(username, home, password, publicKey string, sshAccess, cle
 	keyPath := filepath.Join(sshDir, "authorized_keys")
 	switch {
 	case clearKey:
+		if st, err := os.Lstat(sshDir); err == nil && st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlinked SSH directory %s", sshDir)
+		}
 		if err := os.Remove(keyPath); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -64,18 +67,48 @@ func configureUserSSH(username, home, password, publicKey string, sshAccess, cle
 		if err := validateSSHPublicKey(publicKey); err != nil {
 			return err
 		}
-		if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		if err := ensureSSHDir(sshDir, uid, gid); err != nil {
 			return err
 		}
-		_ = os.Chown(sshDir, uid, gid)
-		_ = os.Chmod(sshDir, 0o700)
-		if err := os.WriteFile(keyPath, []byte(strings.TrimSpace(publicKey)+"\n"), 0o600); err != nil {
+		if err := writeAuthorizedKeyFile(keyPath, publicKey, uid, gid, 0o600); err != nil {
 			return err
 		}
-		_ = os.Chown(keyPath, uid, gid)
-		_ = os.Chmod(keyPath, 0o600)
 	}
 	return nil
+}
+
+// ensureSSHDir creates or repairs ~/.ssh without following symlinks. The home
+// itself is root-owned; the .ssh directory may already be user-owned from an
+// earlier key setup, so an attacker could replace entries inside it.
+func ensureSSHDir(dir string, uid, gid int) error {
+	st, err := os.Lstat(dir)
+	switch {
+	case os.IsNotExist(err):
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case st.Mode()&os.ModeSymlink != 0 || !st.IsDir():
+		return fmt.Errorf("refusing non-directory SSH path %s", dir)
+	}
+	if err := os.Chown(dir, uid, gid); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o700)
+}
+
+// writeAuthorizedKeyFile replaces a key atomically, refusing a symlink at the
+// destination. os.WriteFile would follow authorized_keys -> /root/.bashrc and
+// let a site user turn the next root helper write into arbitrary root file
+// overwrite.
+func writeAuthorizedKeyFile(keyPath, publicKey string, uid, gid int, mode os.FileMode) error {
+	if st, err := os.Lstat(keyPath); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing symlinked authorized_keys %s", keyPath)
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return atomicWrite(keyPath, []byte(strings.TrimSpace(publicKey)+"\n"), mode, uid, gid)
 }
 
 func validateSSHPublicKey(key string) error {
@@ -125,32 +158,28 @@ func writeSFTPAuthorizedKey(username, home, publicKey string, clear bool) error 
 		if err := os.MkdirAll(SFTPKeysDir, 0o755); err != nil {
 			return err
 		}
+		st, err := os.Lstat(SFTPKeysDir)
+		if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			return fmt.Errorf("invalid SFTP keys directory %s", SFTPKeysDir)
+		}
 		_ = os.Chown(SFTPKeysDir, 0, 0)
 		_ = os.Chmod(SFTPKeysDir, 0o755)
-	} else {
-		u, err := user.Lookup(username)
-		if err != nil {
+		if err := writeAuthorizedKeyFile(keyPath, publicKey, 0, 0, 0o644); err != nil {
 			return err
 		}
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		dir := filepath.Dir(keyPath)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
-		_ = os.Chown(dir, uid, gid)
-		_ = os.Chmod(dir, 0o700)
+		return nil
 	}
-	if err := os.WriteFile(keyPath, []byte(strings.TrimSpace(publicKey)+"\n"), 0o600); err != nil {
+	u, err := user.Lookup(username)
+	if err != nil {
 		return err
 	}
-	if shared {
-		// sshd accepts root-owned keys outside the user's home as long as
-		// group/other cannot write them.
-		_ = os.Chown(keyPath, 0, 0)
-		_ = os.Chmod(keyPath, 0o644)
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	dir := filepath.Dir(keyPath)
+	if err := ensureSSHDir(dir, uid, gid); err != nil {
+		return err
 	}
-	return nil
+	return writeAuthorizedKeyFile(keyPath, publicKey, uid, gid, 0o600)
 }
 
 // removeSFTPAuthorizedKey deletes the per-login key file on account removal.

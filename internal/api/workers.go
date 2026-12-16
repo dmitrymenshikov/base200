@@ -59,6 +59,9 @@ func (s *Server) listSiteWorkers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createSiteWorker(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	id, ok := parseID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid site id")
@@ -143,6 +146,9 @@ func (s *Server) siteWorkerUser(ctx context.Context, siteID int64) string {
 }
 
 func (s *Server) siteWorkerAction(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	siteID, ok := parseID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid site id")
@@ -187,6 +193,9 @@ func (s *Server) siteWorkerAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteSiteWorker(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	siteID, ok := parseID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid site id")

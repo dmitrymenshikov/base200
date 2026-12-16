@@ -38,11 +38,16 @@ const (
 	// installedStatePath records what the last successful update installed.
 	installedStatePath = "/var/lib/base200/installed.json"
 	updateStateDir     = "/var/lib/base200"
-	updateRunDir       = "/run/base200"
-	updatesDirName     = "updates"
-	updateRetention    = 3
-	maxArtifactBytes   = 512 << 20
-	panelNginxConfig   = "/etc/nginx/conf.d/base200-panel.conf"
+	// updateWorkRoot holds update staging/backups and is root:root 0700.
+	// /var/lib/base200 itself is writable by the base200 service account,
+	// so staging there would let a compromised panel swap binaries after
+	// their checksum/self-check and before installation.
+	updateWorkRoot   = "/var/lib/base200-updates"
+	updateRunDir     = "/run/base200"
+	updatesDirName   = "updates"
+	updateRetention  = 3
+	maxArtifactBytes = 512 << 20
+	panelNginxConfig = "/etc/nginx/conf.d/base200-panel.conf"
 )
 
 var (
@@ -494,6 +499,7 @@ type updateEnv struct {
 	serviceBinDir string
 	webRoot       string
 	stateDir      string
+	updatesRoot   string
 	runDir        string
 	phpDefault    string
 	panelPort     string
@@ -520,6 +526,7 @@ func newUpdateEnv(cfg config.Config) (*updateEnv, error) {
 		serviceBinDir: cliServiceBinDir,
 		webRoot:       webRoot,
 		stateDir:      updateStateDir,
+		updatesRoot:   updateWorkRoot,
 		runDir:        updateRunDir,
 		phpDefault:    php,
 		panelPort:     detectPanelPort(),
@@ -675,8 +682,25 @@ func (e *updateEnv) runUpdate(m updateMirror, version string, insecure bool) (re
 	}
 	defer e.unlock()
 
-	updatesDir := filepath.Join(e.stateDir, updatesDirName)
-	if err := os.MkdirAll(updatesDir, 0o750); err != nil {
+	updatesBase := e.updatesRoot
+	if updatesBase == "" {
+		// Tests set only stateDir; production always gets the root-only dir.
+		updatesBase = e.stateDir
+	}
+	if err := os.MkdirAll(updatesBase, 0o700); err != nil {
+		return err
+	}
+	if st, err := os.Lstat(updatesBase); err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("update staging root %s must be a real directory", updatesBase)
+	}
+	if err := os.Chmod(updatesBase, 0o700); err != nil {
+		return err
+	}
+	updatesDir := filepath.Join(updatesBase, updatesDirName)
+	if err := os.MkdirAll(updatesDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(updatesDir, 0o700); err != nil {
 		return err
 	}
 	stamp := e.now().UTC().Format("20060102T150405.000000000")
@@ -684,7 +708,7 @@ func (e *updateEnv) runUpdate(m updateMirror, version string, insecure bool) (re
 	if _, err := os.Stat(backupDir); err == nil {
 		backupDir += "-" + strconv.Itoa(os.Getpid())
 	}
-	if err := os.MkdirAll(backupDir, 0o750); err != nil {
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return err
 	}
 	logPath := filepath.Join(backupDir, "update.log")
@@ -989,6 +1013,30 @@ func (e *updateEnv) rollback(backupDir string) error {
 			problems = append(problems, err.Error())
 		}
 	}
+	if _, err := os.Stat(filepath.Join(e.webRoot, "var")); err == nil {
+		if out, err := e.run("/bin/chmod", "-R", "a+rX,go-w", e.webRoot); err != nil {
+			problems = append(problems, fmt.Sprintf("chmod web root: %v: %s", err, strings.TrimSpace(string(out))))
+		}
+		if out, err := e.run("/bin/chown", "-R", "base200:base200", filepath.Join(e.webRoot, "var")); err != nil {
+			problems = append(problems, fmt.Sprintf("chown web var: %v: %s", err, strings.TrimSpace(string(out))))
+		}
+	}
+	// The restored .env.local contains APP_SECRET and must stay readable by
+	// base200 (0600 root would lock the panel out after a rollback).
+	envPath := filepath.Join(e.webRoot, ".env.local")
+	if st, err := os.Lstat(envPath); err == nil && st.Mode().IsRegular() && st.Mode()&os.ModeSymlink == 0 {
+		if err := os.Chmod(envPath, 0o640); err != nil {
+			problems = append(problems, err.Error())
+		}
+		uid, gid := 0, 0
+		if u, lookupErr := user.Lookup("base200"); lookupErr == nil {
+			uid, _ = strconv.Atoi(u.Uid)
+			gid, _ = strconv.Atoi(u.Gid)
+		}
+		if err := os.Chown(envPath, uid, gid); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
 	for _, unit := range []string{"base200helper", "base200d"} {
 		if out, err := e.run("/usr/bin/systemctl", "restart", unit); err != nil {
 			problems = append(problems, fmt.Sprintf("restart %s: %v: %s", unit, err, strings.TrimSpace(string(out))))
@@ -1059,10 +1107,13 @@ func validateUpdateTar(path string) error {
 		if err := safeArchivePath(header.Name); err != nil {
 			return err
 		}
-		if header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink {
-			if err := safeArchivePath(header.Linkname); err != nil {
-				return fmt.Errorf("archive link target %q: %w", header.Linkname, err)
-			}
+		// The web tree has no symlinks; rejecting links here means later
+		// recursive chown/chmod and extraction can never be redirected by an
+		// archive entry.
+		switch header.Typeflag {
+		case tar.TypeReg, tar.TypeRegA, tar.TypeDir:
+		default:
+			return fmt.Errorf("unsupported archive entry type %q for %q", header.Typeflag, header.Name)
 		}
 	}
 }
@@ -1102,26 +1153,30 @@ func (e *updateEnv) updateWeb(archivePath, staging string) error {
 	// Remember the owner: the file is recreated as root, but FPM (and the
 	// migration command) runs as base200 and must still be able to read it.
 	envUID, envGID := -1, -1
-	if st, statErr := os.Stat(envPath); statErr == nil {
+	var envData []byte
+	if st, statErr := os.Lstat(envPath); statErr == nil {
+		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			return fmt.Errorf("refusing non-regular %s", envPath)
+		}
 		if raw, ok := st.Sys().(*syscall.Stat_t); ok {
 			envUID, envGID = int(raw.Uid), int(raw.Gid)
 		}
-	} else if os.IsNotExist(statErr) {
+		if data, readErr := os.ReadFile(envPath); readErr == nil {
+			envData = data
+		} else if !os.IsNotExist(readErr) {
+			return readErr
+		}
+	} else if !os.IsNotExist(statErr) {
+		return statErr
+	}
+	// The panel FPM pool always runs as base200: never leave the env file
+	// owned by root (which a previous rollback or manual install could do).
+	if envUID <= 0 {
+		envUID, envGID = -1, -1
 		if u, lookupErr := user.Lookup("base200"); lookupErr == nil {
 			envUID, _ = strconv.Atoi(u.Uid)
 			envGID, _ = strconv.Atoi(u.Gid)
 		}
-	} else {
-		return statErr
-	}
-	envData, err := os.ReadFile(envPath)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	// Keep secrets out of the tree while chmod -R runs; they are restored
-	// with mode 0640 at the very end (rollback restores them from the backup).
-	if err := os.Remove(envPath); err != nil && !os.IsNotExist(err) {
-		return err
 	}
 	// Move the old var out of the way; it is deleted only after migrations.
 	varOld := filepath.Join(staging, "var.old")
@@ -1132,33 +1187,70 @@ func (e *updateEnv) updateWeb(archivePath, staging string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	// Replace the web tree as a whole: the old base200-owned directory is
+	// removed and the new tree is created root-owned first, so a panel
+	// symlink cannot redirect a root copy/chown/chmod.
+	if err := os.RemoveAll(e.webRoot); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(e.webRoot, 0o755); err != nil {
+		return err
+	}
 	if err := copyTreeContents(stage, e.webRoot); err != nil {
 		return fmt.Errorf("copy web files: %w", err)
 	}
-	if out, err := e.run("/bin/chown", "-R", "base200:base200", e.webRoot); err != nil {
+	if out, err := e.run("/bin/chown", "-R", "root:root", e.webRoot); err != nil {
 		return fmt.Errorf("chown web root: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	if out, err := e.run("/bin/chmod", "-R", "a+rX", e.webRoot); err != nil {
+	if out, err := e.run("/bin/chmod", "-R", "a+rX,go-w", e.webRoot); err != nil {
 		return fmt.Errorf("chmod web root: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	// .env.local is restored last, after chmod, and never made world-readable.
+	varDir := filepath.Join(e.webRoot, "var")
+	if err := os.MkdirAll(varDir, 0o750); err != nil {
+		return err
+	}
+	if out, err := e.run("/bin/chown", "-R", "base200:base200", varDir); err != nil {
+		return fmt.Errorf("chown web var: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	// .env.local is restored last from a root-owned parent directory with an
+	// atomic rename, so a symlink at the destination is replaced, not followed.
 	if len(envData) > 0 {
-		if err := os.Remove(envPath); err != nil && !os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(e.webRoot), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(envPath, envData, 0o640); err != nil {
+		tmp, err := os.CreateTemp(filepath.Dir(e.webRoot), ".env.local-*")
+		if err != nil {
 			return err
 		}
-		if err := os.Chmod(envPath, 0o640); err != nil {
+		tmpPath := tmp.Name()
+		defer os.Remove(tmpPath)
+		if _, err := tmp.Write(envData); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		if err := os.Chmod(tmpPath, 0o640); err != nil {
 			return err
 		}
 		if envUID >= 0 {
-			if err := os.Chown(envPath, envUID, envGID); err != nil {
+			if err := os.Chown(tmpPath, envUID, envGID); err != nil {
 				return err
 			}
 		}
+		if err := os.Rename(tmpPath, envPath); err != nil {
+			return err
+		}
 	}
 	panelPHP := e.panelPHPVersion()
+	if !regexp.MustCompile(`^\d+\.\d+$`).MatchString(panelPHP) {
+		return fmt.Errorf("invalid panel PHP version %q", panelPHP)
+	}
 	command := "cd " + shellQuote(e.webRoot) + " && APP_ENV=prod APP_DEBUG=0 php" + panelPHP + " bin/console doctrine:migrations:migrate --no-interaction"
 	if out, err := e.run("/bin/su", "-s", "/bin/sh", "base200", "-c", command); err != nil {
 		return fmt.Errorf("web migrations failed: %w: %s", err, strings.TrimSpace(string(out)))
@@ -1191,7 +1283,7 @@ func (e *updateEnv) panelPHPVersion() string {
 			return parts[3]
 		}
 	}
-	if v := strings.TrimPrefix(e.phpDefault, "php"); v != "" {
+	if v := strings.TrimPrefix(e.phpDefault, "php"); versionRE.MatchString(v) {
 		return v
 	}
 	return "8.4"

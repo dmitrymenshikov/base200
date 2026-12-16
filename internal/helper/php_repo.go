@@ -29,12 +29,16 @@ func ensurePHPRepository() error {
 		return fmt.Errorf("prepare repository packages: %w", err)
 	}
 
-	keyring := "/tmp/debsuryorg-archive-keyring.deb"
+	dir, err := os.MkdirTemp("", "base200-sury-")
+	if err != nil {
+		return fmt.Errorf("temp dir for sury keyring: %w", err)
+	}
+	defer os.RemoveAll(dir)
+	keyring := filepath.Join(dir, "debsuryorg-archive-keyring.deb")
 	if err := runFixed("/usr/bin/curl", "-fsSL", "--retry", "3", "--max-time", "60",
-		"https://packages.sury.org/debsuryorg-archive-keyring.deb", "-o", keyring); err != nil {
+		"--proto", "=https", "https://packages.sury.org/debsuryorg-archive-keyring.deb", "-o", keyring); err != nil {
 		return fmt.Errorf("download sury keyring: %w", err)
 	}
-	defer os.Remove(keyring)
 	if err := runFixed("/usr/bin/dpkg", "-i", keyring); err != nil {
 		return fmt.Errorf("install sury keyring: %w", err)
 	}

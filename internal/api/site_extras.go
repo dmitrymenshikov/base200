@@ -95,13 +95,13 @@ func (s *Server) rewriteBasicAuth(r *http.Request, site *store.Site) error {
 	if err != nil {
 		return err
 	}
-	if len(list) == 0 {
-		return s.helper.RemovePath(s.basicAuthPath(site), false)
-	}
 	lines := make([]string, 0, len(list))
 	for _, u := range list {
 		lines = append(lines, u.Username+":"+u.PasswordHash)
 	}
+	// Always write the file, even when there are no users: enabling Basic Auth
+	// with an empty file denies everyone and never leaves nginx pointing at a
+	// missing file.
 	return s.helper.BasicAuthWrite(s.basicAuthPath(site), lines)
 }
 
@@ -514,7 +514,8 @@ func (s *Server) siteViews(ctx context.Context, sites []store.Site) ([]SiteView,
 }
 
 // siteOwnerAccount returns the UNIX account that owns a site's files. Sites
-// without an owner keep running as www-data.
+// without an owner keep running as www-data. Each owner has a private primary
+// group with the same name; the pool and site files use it.
 func (s *Server) siteOwnerAccount(ctx context.Context, siteID int64) (string, string) {
 	owner, group := "www-data", "www-data"
 	ids, err := s.store.SiteOwnerIDs(ctx, siteID)
@@ -523,6 +524,7 @@ func (s *Server) siteOwnerAccount(ctx context.Context, siteID int64) (string, st
 	}
 	if su, err := s.store.GetSystemUser(ctx, ids[0]); err == nil && su.Username != "" {
 		owner = su.Username
+		group = su.Username
 	}
 	return owner, group
 }

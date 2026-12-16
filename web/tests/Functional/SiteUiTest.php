@@ -198,7 +198,7 @@ final class SiteUiTest extends WebTestCase
         return $put;
     }
 
-    public function testSavingFeaturesKeepsStoredBasicAuthPassword(): void
+    public function testSavingFeaturesDoesNotSendBasicAuthPassword(): void
     {
         StubCoreApi::$responses['/api/v1/sites/1/features'] = [
             ['feature' => 'basic_auth', 'enabled' => true, 'settings' => ['enabled' => '1', 'user' => 'editor', 'password' => 'secret123']],
@@ -212,7 +212,7 @@ final class SiteUiTest extends WebTestCase
             '_token' => $token,
             'site' => 1,
             'features' => ['gzip' => '1', 'basic_auth' => '1'],
-            'settings' => ['basic_auth' => ['user' => 'editor', 'password' => '']],
+            'settings' => ['basic_auth' => ['user' => 'editor', 'password' => 'secret123']],
         ]);
         self::assertResponseRedirects();
 
@@ -223,7 +223,8 @@ final class SiteUiTest extends WebTestCase
             }
         }
         self::assertNotNull($put);
-        self::assertSame('secret123', $put['features']['basic_auth']['password']);
+        self::assertArrayNotHasKey('password', $put['features']['basic_auth']);
+        self::assertArrayNotHasKey('user', $put['features']['basic_auth']);
         self::assertSame('1', $put['features']['gzip']['enabled']);
     }
 
