@@ -1,0 +1,16 @@
+{% for type, messages in app.flashes %}
+  {% for message in messages %}
+    {% if type == 'paths' and message is iterable %}
+      <div class="flash flash--info paths-flash" role="status">
+        <strong>Рабочие каталоги сайта</strong>
+        {% if message.site|default('') %}<div class="paths-flash__row"><span>Каталог сайта</span><code>{{ message.site }}</code></div>{% endif %}
+        {% if message.public|default('') %}<div class="paths-flash__row"><span>Публичный каталог</span><code>{{ message.public }}</code></div>{% endif %}
+        {% if message.user|default('') %}<div class="paths-flash__row"><span>Каталог пользователя</span><code>{{ message.user }}</code></div>{% endif %}
+        {% if message.index|default('') %}<div class="paths-flash__row"><span>Исполняемый файл</span><code>{{ message.index }}</code></div>{% endif %}
+      </div>
+    {% else %}
+      {% set tone = type == 'error' or type == 'danger' ? 'danger' : (type == 'warning' ? 'warn' : (type == 'info' ? 'info' : 'ok')) %}
+      <div class="flash flash--{{ tone }}" role="{{ tone == 'danger' ? 'alert' : 'status' }}">{{ message }}</div>
+    {% endif %}
+  {% endfor %}
+{% endfor %}

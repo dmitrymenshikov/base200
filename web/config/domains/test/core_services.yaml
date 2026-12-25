@@ -1,0 +1,6 @@
+services:
+    # Loaded after domains/core_services.yaml, so controllers and authenticators
+    # all receive the in-memory core in the test environment.
+    App\Core\CoreApi:
+        class: App\Tests\Support\StubCoreApi
+        public: true

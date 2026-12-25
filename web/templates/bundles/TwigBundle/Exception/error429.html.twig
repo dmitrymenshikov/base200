@@ -1,0 +1,4 @@
+{% extends 'bundles/TwigBundle/Exception/error.html.twig' %}
+{% block code %}429{% endblock %}
+{% block heading %}Слишком много запросов{% endblock %}
+{% block message %}Панель временно ограничила частоту запросов с этого адреса. Подождите минуту и обновите страницу.{% endblock %}

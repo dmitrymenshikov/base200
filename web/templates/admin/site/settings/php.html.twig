@@ -1,0 +1,39 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+{% import 'admin/_partials/icons.html.twig' as icons %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">Версия PHP</h2><span class="card__sub">отдельный FPM-пул сайта</span></div>
+    <div class="card__body">
+      <form method="post" class="form" action="{{ path('panel_site_settings', {id: siteId, tab: 'php'}) }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+        <div class="field">
+          <label class="label" for="f-php_version">Версия PHP</label>
+          <select class="select" id="f-php_version" name="php_version">
+            {% for value, label in phpOptions %}
+              {% set eol = phpEol[value]|default(false) %}
+              <option value="{{ value }}"{% if eol %} data-eol="1"{% endif %} {{ (value ~ '') == (site.php_version|default('') ~ '') ? 'selected' }}>{{ label }}{% if eol %} — EOL{% endif %}</option>
+            {% endfor %}
+          </select>
+          <div class="hint">Показаны только установленные версии; EOL помечены отдельно. После смены версии конфигурация сайта пересобирается ядром.</div>
+        </div>
+        <div class="field" data-eol-confirm hidden>
+          <input type="hidden" name="eol_confirmed" value="0">
+          <label class="check">
+            <input type="checkbox" name="eol_confirmed" value="1" {{ site.eol_confirmed|default(false) ? 'checked' }}>
+            <span>Подтверждаю использование EOL-версии PHP</span>
+          </label>
+          <div class="hint">EOL — версия, у которой закончилась поддержка: она больше не получает исправлений безопасности.</div>
+        </div>
+        <div class="form__actions">
+          <button class="btn btn--primary" type="submit" data-submit-button>Сохранить</button>
+        </div>
+      </form>
+      {% if is_granted('ROLE_ADMIN') and site.php_version|default('') != '' %}
+        <div class="card__actions">
+          <a class="btn btn--sm btn--ghost" href="{{ path('panel_php_version', {version: site.php_version}) }}">{{ icons.action('key') }}Модули PHP {{ site.php_version }}</a>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}

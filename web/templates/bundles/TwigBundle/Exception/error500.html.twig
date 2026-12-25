@@ -1,0 +1,4 @@
+{% extends 'bundles/TwigBundle/Exception/error.html.twig' %}
+{% block code %}500{% endblock %}
+{% block heading %}Ошибка на сервере{% endblock %}
+{% block message %}Панель не смогла выполнить запрос. Подробности записаны в журнал ошибок панели, администратору нужно посмотреть <code>/var/log/base200/web/prod.log</code>.{% endblock %}

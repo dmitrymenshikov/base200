@@ -1,0 +1,33 @@
+parameters:
+    core_api_socket: '%env(CORE_API_SOCKET)%'
+    panel_host: '%env(PANEL_HOST)%'
+    # Header metrics snapshot shared by page renders and /metrics/live.
+    metrics_cache_file: '%kernel.project_dir%/var/cache/base200-metrics.json'
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        public: true
+
+    App\Core\:
+        resource: '%kernel.project_dir%/src/Core'
+        exclude: ['%kernel.project_dir%/src/Core/Model', '%kernel.project_dir%/src/Core/Exception']
+
+    App\Core\CoreApi:
+        arguments:
+            $socketPath: '%core_api_socket%'
+
+    App\Security\:
+        resource: '%kernel.project_dir%/src/Security'
+        exclude: '%kernel.project_dir%/src/Security/Model'
+
+    App\Security\EventListener\PanelHostListener:
+        arguments:
+            $panelHost: '%panel_host%'
+
+    # Panel sessions live in panel.db, never in a site DBMS.
+    Symfony\Component\HttpFoundation\Session\Storage\Handler\PdoSessionHandler:
+        arguments:
+            - '%env(PANEL_SESSION_DSN)%'
+            - { db_table: 'panel_sessions', db_username: null, db_password: null }

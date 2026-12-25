@@ -1,0 +1,27 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% block settings_content %}
+  <form class="card" method="post" action="{{ path('panel_site_settings', {id: siteId, tab: 'redirects'}) }}" data-submit-state>
+    <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+    <div class="card__head"><h2 class="card__title">Перенаправления</h2><span class="card__sub">правил: {{ redirects|length }}</span></div>
+    <div class="card__body">
+      <div class="feature-list">
+        {% include 'admin/site/settings/_feature_fields.html.twig' with {featureKeys: ['redirect']} %}
+      </div>
+      {% if redirects is not empty %}
+        <div class="related-list">
+          {% for row in redirects %}
+            <div class="related-row">
+              <span class="related-row__title">{{ row.source|default('—') }} → {{ row.target|default('—') }}</span>
+              <span class="bd bd--muted">{{ row.code|default('301') }} · {{ row.enabled|default(false) ? 'вкл' : 'выкл' }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}<div class="empty">Точечных правил нет.</div>{% endif %}
+    </div>
+    <div class="card__body card__body--tight">
+      <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Сохранить</button>
+      <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'redirects', site: siteId}) }}">Управлять правилами</a>
+    </div>
+  </form>
+{% endblock %}

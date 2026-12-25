@@ -1,0 +1,9 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% block settings_content %}
+  {% include 'admin/site/settings/_feature_form.html.twig' with {
+    featureKeys: ['error_pages'],
+    cardTitle: 'Страницы ошибок',
+    cardSub: '404 и 5xx из каталога сайта'
+  } %}
+{% endblock %}

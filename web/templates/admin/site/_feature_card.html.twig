@@ -1,0 +1,67 @@
+{# One feature card with inline setting editors. A partial form posts only the
+   features it contains; ResourceController::saveFeatures keeps the rest. #}
+<form class="card detail-card feature-card" method="post"
+      action="{{ path('panel_resource_action', {section: 'features', id: siteId, action: 'save'}) }}" data-submit-state>
+  <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+  <input type="hidden" name="site" value="{{ siteId }}">
+  <div class="card__head">
+    <h2 class="card__title">{{ cardTitle }}</h2>
+    <span class="card__sub">{{ cardSub|default('') }}</span>
+  </div>
+  <div class="card__body">
+    <div class="feature-list">
+      {% for key in featureKeys %}
+        {% if key in featureNames|keys %}
+          {% set schema = featureSchemas[key]|default({}) %}
+          {% set enabled = featureState[key]|default(false) %}
+          {% set disabled = key == 'brotli' and brotliAvailable is defined and not brotliAvailable %}
+          <div class="feature-line">
+            <label class="check feature-line__toggle">
+              <input type="hidden" name="features[{{ key }}]" value="0">
+              <input type="checkbox" name="features[{{ key }}]" value="1"
+                     {{ enabled ? 'checked' }} {{ disabled ? 'disabled' }}> <span>{{ featureNames[key] }}</span>
+            </label>
+            {% if disabled %}
+              <div class="hint u-danger">Модуль ngx_brotli не установлен — включение приведёт к ошибке nginx.</div>
+            {% endif %}
+            {% if enabled and schema is not empty %}
+              <div class="feature-line__settings">
+                {% for field, spec in schema %}
+                  {% set type = spec.type|default('text') %}
+                  {% set current = featureSettings[key][field]|default(spec.default|default('')) %}
+                  <label class="feature-line__field">
+                    <span class="label">{{ spec.label }}</span>
+                    {% if type == 'select' %}
+                      <select class="select select--mini" name="settings[{{ key }}][{{ field }}]">
+                        {% for value, option in spec.options|default({}) %}
+                          <option value="{{ value }}" {{ (current ~ '') == (value ~ '') ? 'selected' }}>{{ option }}</option>
+                        {% endfor %}
+                      </select>
+                    {% else %}
+                      <input class="input input--mini" name="settings[{{ key }}][{{ field }}]"
+                             type="{{ type == 'number' ? 'number' : (type == 'password' ? 'password' : 'text') }}"
+                             value="{{ type == 'password' ? '' : current }}"
+                             placeholder="{{ spec.placeholder|default('') }}"
+                             {% if type == 'password' %}autocomplete="new-password"{% endif %}
+                             {% if spec.min is defined %}min="{{ spec.min }}"{% endif %}
+                             {% if spec.max is defined %}max="{{ spec.max }}"{% endif %}>
+                    {% endif %}
+                  </label>
+                {% endfor %}
+              </div>
+            {% endif %}
+            {% if featureDescriptions[key]|default('') != '' %}
+              <details class="feature-help">
+                <summary>Что это</summary>
+                <p>{{ featureDescriptions[key] }}</p>
+              </details>
+            {% endif %}
+          </div>
+        {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  <div class="card__body card__body--tight">
+    <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Сохранить</button>
+  </div>
+</form>

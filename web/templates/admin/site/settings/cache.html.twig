@@ -1,0 +1,38 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% set cacheOn = featureState.cache|default(false) %}
+{% set expires = featureSettings.cache.expires|default('1d') %}
+{% set presets = {'1d': '1 день', '7d': '7 дней', '30d': '30 дней', '1y': '1 год'} %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">Кэширование статики</h2><span class="card__sub">заголовок Expires</span></div>
+    <div class="card__body">
+      <p class="u-muted">Браузер и промежуточные кэши хранят статику указанное время и не запрашивают её заново.</p>
+      <form method="post" action="{{ path('panel_site_settings', {id: siteId, tab: 'cache'}) }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+        <div class="field" style="margin-top: 16px">
+          <input type="hidden" name="cache" value="0">
+          <label class="check">
+            <input type="checkbox" name="cache" value="1" {{ cacheOn ? 'checked' }}>
+            <span>Кэшировать статику в браузере</span>
+          </label>
+        </div>
+        <div class="field">
+          <label class="label" for="s-expires">Срок кэширования</label>
+          <select class="select" id="s-expires" name="expires">
+            {% for value, label in presets %}
+              <option value="{{ value }}" {{ value == expires ? 'selected' }}>{{ label }}</option>
+            {% endfor %}
+            {% if expires not in presets|keys %}
+              <option value="{{ expires }}" selected>{{ expires }}</option>
+            {% endif %}
+          </select>
+        </div>
+        <div class="form__actions">
+          <button class="btn btn--primary" type="submit" data-submit-button>Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endblock %}
