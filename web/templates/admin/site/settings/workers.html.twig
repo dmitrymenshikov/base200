@@ -1,0 +1,64 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">Воркеры</h2><span class="card__sub">фоновые процессы сайта</span></div>
+    <div class="card__body">
+      <div class="hint">Воркер запускается от UNIX-пользователя владельца сайта в каталоге сайта и перезапускается при падении. Например: <code>php artisan queue:work</code> или <code>php bin/console messenger:consume async</code>. До 10 воркеров на сайт.</div>
+      {% if workers is not empty %}
+        {% for worker in workers %}
+          <div class="worker-item">
+            <div class="worker-item__head">
+              <span class="worker-item__name">{{ worker.name }}</span>
+              {% if worker.active %}
+                <span class="bd bd--ok">активен</span>
+              {% elseif worker.status == 'failed' %}
+                <span class="bd bd--dn">ошибка</span>
+              {% else %}
+                <span class="bd bd--muted">остановлен</span>
+              {% endif %}
+            </div>
+            <code class="worker-item__command">{{ worker.command }}</code>
+            <div class="worker-item__actions">
+              {% if worker.active %}
+                <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'restart'}) }}" data-submit-state>
+                  <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                  <button class="btn btn--sm btn--ghost" type="submit" data-submit-button>Перезапустить</button>
+                </form>
+                <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'stop'}) }}" data-submit-state>
+                  <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                  <button class="btn btn--sm btn--ghost" type="submit" data-submit-button>Остановить</button>
+                </form>
+              {% else %}
+                <form class="inline-form" method="post" action="{{ path('panel_site_worker_action', {id: siteId, worker: worker.id, action: 'start'}) }}" data-submit-state>
+                  <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                  <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Запустить</button>
+                </form>
+              {% endif %}
+              <form class="inline-form" method="post" action="{{ path('panel_site_worker_delete', {id: siteId, worker: worker.id}) }}" data-submit-state>
+                <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                <button class="btn btn--sm btn--danger" type="submit" data-submit-button data-confirm="Удалить воркер «{{ worker.name }}»?">Удалить</button>
+              </form>
+            </div>
+          </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty">Воркеров пока нет.</div>
+      {% endif %}
+      <form class="detail-form" method="post" action="{{ path('panel_site_worker_create', {id: siteId}) }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+        <div class="field">
+          <label class="label" for="worker-name">Имя воркера</label>
+          <input class="input" id="worker-name" name="name" pattern="[a-z0-9][a-z0-9-]{0,23}" placeholder="queue" required>
+        </div>
+        <div class="field">
+          <label class="label" for="worker-command">Команда</label>
+          <input class="input" id="worker-command" name="command" placeholder="php artisan queue:work --sleep=3 --tries=3" required>
+        </div>
+        <div class="card__actions">
+          <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Создать воркер</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endblock %}

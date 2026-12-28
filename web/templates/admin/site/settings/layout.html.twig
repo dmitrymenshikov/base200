@@ -1,0 +1,48 @@
+{% extends 'admin/base.html.twig' %}
+{% import 'admin/_partials/icons.html.twig' as icons %}
+
+{% set domain = site.domain|default('—') %}
+{% set siteUrl = (site.https_enabled|default(false) ? 'https://' : 'http://') ~ domain %}
+
+{% block title %}{{ tabLabel }} — Настройки сайта {{ domain }} — {{ parent() }}{% endblock %}
+{% block breadcrumb %}
+  <span class="u-muted">Управление</span> <span class="adm__crumb-sep">/</span>
+  <a href="{{ path('panel_resource_list', {section: 'sites'}) }}">Сайты</a> <span class="adm__crumb-sep">/</span>
+  <a href="{{ path('panel_site_detail', {id: siteId}) }}">{{ domain }}</a> <span class="adm__crumb-sep">/</span>
+  <a href="{{ path('panel_site_settings', {id: siteId, tab: 'main'}) }}">Настройки сайта</a> <span class="adm__crumb-sep">/</span>
+  {{ tabLabel }}
+{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Настройки сайта</h1>
+      <p class="adm__page-sub">{{ domain }} · {{ tabLabel }}</p>
+    </div>
+    <div class="adm__page-actions">
+      <a class="btn" href="{{ path('panel_site_detail', {id: siteId}) }}">{{ icons.action('back') }}К сайту</a>
+      <a class="btn" href="{{ siteUrl }}" target="_blank" rel="noopener">{{ icons.action('external') }}Открыть сайт</a>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  <div class="site-settings">
+    <aside class="site-settings__nav" aria-label="Настройки сайта">
+      {% for group in nav %}
+        {% if group.title|default('') != '' %}<div class="site-settings__group-title">{{ group.title }}</div>{% endif %}
+        {% for tabKey, tabName in group.tabs %}
+          <a href="{{ path('panel_site_settings', {id: siteId, tab: tabKey}) }}" class="{{ tabKey == tab ? 'is-active' }}">{{ tabName }}</a>
+        {% endfor %}
+      {% endfor %}
+      <div class="site-settings__group-title">Связанные разделы</div>
+      <a href="{{ path('panel_resource_list', {section: 'databases', site: siteId}) }}">Базы данных</a>
+      <a href="{{ path('panel_resource_list', {section: 'cron', site: siteId}) }}">Cron</a>
+      <a href="{{ path('panel_site_logs', {id: siteId, file: 'access'}) }}">Журналы</a>
+      <a href="{{ path('panel_resource_list', {section: 'backups'}) }}">Бэкапы</a>
+    </aside>
+    <div class="site-settings__content">
+      {% block settings_content %}{% endblock %}
+    </div>
+  </div>
+{% endblock %}

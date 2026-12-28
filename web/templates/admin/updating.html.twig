@@ -1,0 +1,101 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}Обновление Base200 — {{ parent() }}{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Система</span> <span class="adm__crumb-sep">/</span> Обновления{% endblock %}
+
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Обновление панели</h1>
+      <p class="adm__page-sub">{% if targetVersion %}Установка версии {{ targetVersion }} · {% endif %}ядро и веб-панель перезапустятся автоматически</p>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  <section class="card card--narrow"
+           data-update-poll
+           data-status-url="{{ path('panel_updates_status') }}"
+           data-updates-url="{{ path('panel_updates') }}">
+    <div class="card__head">
+      <span class="card__title">Ход обновления</span>
+      <span class="card__sub" data-update-state role="status">Подготовка…</span>
+    </div>
+    <div class="card__body">
+      <p>Скачивание подписанных артефактов, проверка подписи, бэкап и установка. Панель и сайты могут быть кратковременно недоступны. Не закрывайте страницу — она обновится сама.</p>
+      <div class="note note--info" data-update-detail hidden></div>
+      <pre class="update-log" data-update-log hidden></pre>
+      <div class="form__actions">
+        <a class="btn btn--ghost" href="{{ path('panel_updates') }}">К странице обновлений</a>
+      </div>
+    </div>
+  </section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var box = document.querySelector('[data-update-poll]');
+  if (!box) return;
+  var url = box.getAttribute('data-status-url');
+  var updatesUrl = box.getAttribute('data-updates-url');
+  var state = box.querySelector('[data-update-state]');
+  var detail = box.querySelector('[data-update-detail]');
+  var log = box.querySelector('[data-update-log]');
+  var tries = 0;
+  var seenRunning = false;
+  var done = false;
+
+  function showDetail(text) {
+    if (!detail) return;
+    detail.hidden = false;
+    detail.textContent = text;
+  }
+
+  function check() {
+    fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) throw new Error('core unavailable');
+        return response.json();
+      })
+      .then(function (data) {
+        var run = data.run || {};
+        if (log && run.log_tail) {
+          log.hidden = false;
+          log.textContent = run.log_tail;
+        }
+        if (run.running) {
+          seenRunning = true;
+          state.textContent = 'Обновление выполняется…';
+          return;
+        }
+        if (!seenRunning && tries < 5) {
+          state.textContent = 'Запуск обновления…';
+          return;
+        }
+        if (run.result === 'ok') {
+          state.textContent = 'Обновление завершено' + (data.installed ? ' · версия ' + data.installed : '');
+          detail.hidden = true;
+          done = true;
+          setTimeout(function () { window.location = updatesUrl + '?updated=1'; }, 1500);
+          return;
+        }
+        if (run.result === 'failed') {
+          state.textContent = 'Обновление завершилось ошибкой';
+          showDetail(run.error || 'Проверьте журнал обновления выше.');
+          done = true;
+          return;
+        }
+        state.textContent = 'Ожидание перезапуска сервисов…';
+      })
+      .catch(function () {
+        state.textContent = 'Сервисы перезапускаются…';
+      })
+      .then(function () {
+        if (!done && ++tries < 240) setTimeout(check, 2000);
+      });
+  }
+  setTimeout(check, 800);
+})();
+</script>
+{% endblock %}

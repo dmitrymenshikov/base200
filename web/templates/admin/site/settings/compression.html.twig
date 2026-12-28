@@ -1,0 +1,30 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% set compressionOn = featureState.gzip|default(false) %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">Сжатие ответов</h2><span class="card__sub">{{ brotliAvailable ? 'gzip и brotli' : 'gzip' }}</span></div>
+    <div class="card__body">
+      <p class="u-muted">Сжимает HTML, CSS, JS и JSON перед отправкой браузеру: страницы открываются быстрее и расходуют меньше трафика. Параметры подобраны по умолчанию: gzip уровень 6, минимальный размер ответа 256 байт{% if brotliAvailable %}, brotli качество 6{% endif %}.</p>
+      <form method="post" action="{{ path('panel_site_settings', {id: siteId, tab: 'compression'}) }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+        <div class="field" style="margin-top: 16px">
+          <input type="hidden" name="compression" value="0">
+          <label class="check">
+            <input type="checkbox" name="compression" value="1" {{ compressionOn ? 'checked' }}>
+            <span>Включить сжатие ответов</span>
+          </label>
+        </div>
+        {% if brotliAvailable %}
+          <div class="hint">Brotli используется дополнительно, если браузер его поддерживает. Модуль ngx_brotli установлен.</div>
+        {% else %}
+          <div class="hint">Модуль ngx_brotli не установлен — при включении используется только gzip.</div>
+        {% endif %}
+        <div class="form__actions">
+          <button class="btn btn--primary" type="submit" data-submit-button>Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endblock %}

@@ -1,0 +1,9 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% block settings_content %}
+  {% include 'admin/site/settings/_feature_form.html.twig' with {
+    featureKeys: ['ip_whitelist', 'ip_blacklist', 'hotlink', 'rate_limit'],
+    cardTitle: 'Защита',
+    cardSub: 'IP-фильтры и ограничения'
+  } %}
+{% endblock %}

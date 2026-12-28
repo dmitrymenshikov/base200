@@ -1,0 +1,12 @@
+.DS_Store
+.idea/
+.impeccable/
+/dist/
+# Marketing landing and comparison mockups live at the repo root. Keep these
+# patterns rooted: an unanchored `base200/` also matched cmd/base200/, which
+# silently kept new commands out of git.
+/base200/
+/compare/
+
+# Design mockups (kept out of the repo by decision)
+/templates/

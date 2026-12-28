@@ -1,0 +1,33 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% set basicAuthOn = featureState.basic_auth|default(false) %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">Basic Auth</h2><span class="card__sub">Пользователей: {{ basicAuth|length }}</span></div>
+    <div class="card__body">
+      <form method="post" action="{{ path('panel_site_settings', {id: siteId, tab: 'basic-auth'}) }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+        <input type="hidden" name="features[basic_auth]" value="0">
+        <label class="check">
+          <input type="checkbox" name="features[basic_auth]" value="1" {{ basicAuthOn ? 'checked' }}>
+          <span>Закрыть сайт паролем</span>
+        </label>
+        <details class="feature-help"><summary>Что это</summary><p>{{ featureDescriptions.basic_auth|default('') }}</p></details>
+        <div class="form__actions">
+          <button class="btn btn--sm btn--primary" type="submit" data-submit-button>Сохранить</button>
+        </div>
+      </form>
+      {% if basicAuth is not empty %}
+        <div class="related-list">
+          {% for row in basicAuth %}
+            <div class="related-row"><span class="related-row__title">{{ row.username|default('—') }}</span><span class="u-muted">{{ row.created_at|default('—')|b200_date }}</span></div>
+          {% endfor %}
+        </div>
+      {% else %}<div class="empty">Пользователей Basic Auth нет.</div>{% endif %}
+      <div class="card__actions">
+        <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'basic-auth', site: siteId}) }}">Управлять доступом</a>
+      </div>
+    </div>
+  </div>
+{% endblock %}

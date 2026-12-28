@@ -1,0 +1,128 @@
+{% extends 'admin/base.html.twig' %}
+
+{% block title %}Обновления — {{ parent() }}{% endblock %}
+{% block breadcrumb %}<span class="u-muted">Система</span> <span class="adm__crumb-sep">/</span> Обновления{% endblock %}
+{% block page_head %}
+  <div class="adm__page-head">
+    <div>
+      <h1 class="adm__page-title">Обновления</h1>
+      <p class="adm__page-sub">Текущая версия, проверка зеркала и установка подписанного релиза</p>
+    </div>
+    <div class="adm__page-actions">
+      <a class="btn" href="{{ path('panel_settings') }}">Настройки</a>
+    </div>
+  </div>
+{% endblock %}
+
+{% block body %}
+  {% if error is not null %}<div class="note note--danger" role="alert">Ядро недоступно: {{ error }}</div>{% endif %}
+  {% set installedState = run.installed_state|default({}) %}
+
+  <div class="updates-grid">
+    <section class="card">
+      <div class="card__head">
+        <h2 class="card__title">Установленная версия</h2>
+        {% if run.result|default('') == 'failed' %}
+          <span class="bd bd--dn">последнее обновление с ошибкой</span>
+        {% elseif run.result|default('') == 'ok' %}
+          <span class="bd bd--ok">последнее обновление успешно</span>
+        {% endif %}
+      </div>
+      <div class="card__body">
+        <div class="update-version">
+          <strong>{{ data.installed|default('—') }}</strong>
+          <span>ядро Base200</span>
+        </div>
+        <div class="update-facts">
+          <div><span>Веб-панель</span><b>{{ installedState.web|default(data.installed|default('—')) }}</b></div>
+          <div><span>Сборка</span><b>{{ data.commit|default('—') }}{% if data.build_date|default('') %} · {{ data.build_date }}{% endif %}</b></div>
+          <div><span>Последнее обновление</span><b>{{ installedState.last_update|default('—')|b200_date }}</b></div>
+          <div><span>Зеркало</span><b class="update-facts__url">{{ data.mirror|default('—') }}</b></div>
+        </div>
+        {% if run.log_tail|default('') %}
+          <details class="feature-help update-log-wrap">
+            <summary>Журнал последнего обновления</summary>
+            <pre class="update-log">{{ run.log_tail }}</pre>
+          </details>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card__head">
+        <h2 class="card__title">Автоматическое обновление</h2>
+      </div>
+      <div class="card__body">
+        <form method="post" class="update-auto">
+          <input type="hidden" name="_token" value="{{ csrf_token('updates') }}">
+          <input type="hidden" name="action" value="auto">
+          <input type="hidden" name="auto" value="0">
+          <label class="switch" for="updates-auto">
+            <input type="checkbox" id="updates-auto" name="auto" value="1" {{ auto ? 'checked' }}>
+            <span></span>
+          </label>
+          <div>
+            <strong>Устанавливать новые версии автоматически</strong>
+            <div class="hint">Зеркало проверяется раз в сутки. Если доступна новая подписанная версия, она установится сама; при ошибке сработает откат.</div>
+          </div>
+          <button class="btn btn--sm" type="submit">Сохранить</button>
+        </form>
+        {% if check.auto_error|default('') %}
+          <div class="note note--warn" style="margin-top: 12px">Автоматическое обновление не запустилось: {{ check.auto_error }}</div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="card__head">
+      <h2 class="card__title">Обновления</h2>
+      <span class="card__sub">
+        {% if check.checked_at|default(null) %}проверено {{ check.checked_at|b200_date }}{% else %}проверка ещё не выполнялась{% endif %}
+      </span>
+    </div>
+    <div class="card__body">
+      {% if check.error|default('') %}
+        <div class="note note--danger" role="alert">Не удалось проверить обновления: {{ check.error }}</div>
+      {% endif %}
+
+      {% if check.newer|default(false) %}
+        <div class="update-available">
+          <div>
+            <div class="update-available__label">Доступна новая версия</div>
+            <div class="update-available__version">{{ check.available }}</div>
+            <div class="hint">Установлена {{ data.installed|default('—') }}. Перед установкой будет создан бэкап, при ошибке — автоматический откат.</div>
+          </div>
+          <form method="post" data-confirm="Обновить Base200 до {{ check.available }}? Панель и сайты будут недоступны около 30 секунд, ядро и веб-панель перезапустятся.">
+            <input type="hidden" name="_token" value="{{ csrf_token('updates') }}">
+            <input type="hidden" name="action" value="update">
+            <input type="hidden" name="version" value="{{ check.available }}">
+            <button class="btn btn--primary" type="submit">Обновить до {{ check.available }}</button>
+          </form>
+        </div>
+
+        {% if notesHtml is not empty %}
+          <div class="update-notes">{{ notesHtml|raw }}</div>
+        {% elseif check.notes_error|default('') %}
+          <div class="note note--info">Описание изменений недоступно: {{ check.notes_error }}</div>
+        {% endif %}
+        {% if check.notes_url|default('') %}
+          <div class="hint" style="margin-top: 10px"><a href="{{ check.notes_url }}" target="_blank" rel="noopener noreferrer">Открыть CHANGELOG на GitHub</a></div>
+        {% endif %}
+      {% elseif check.checked_at|default(null) %}
+        <div class="update-current">
+          <span class="bd bd--ok">актуально</span>
+          <span>Установлена последняя доступная версия{% if check.available|default('') %} — {{ check.available }}{% endif %}.</span>
+        </div>
+      {% else %}
+        <p class="hint">Ежедневная проверка ещё не проходила. Можно проверить сейчас.</p>
+      {% endif %}
+
+      <form method="post" class="form__actions" style="margin-top: 18px">
+        <input type="hidden" name="_token" value="{{ csrf_token('updates') }}">
+        <input type="hidden" name="action" value="check">
+        <button class="btn {{ check.newer|default(false) ? '' : 'btn--primary' }}" type="submit" data-submit-button>Проверить обновления</button>
+      </form>
+    </div>
+  </section>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">SFTP</h2><span class="card__sub">доступ к файлам сайта</span></div>
+    <div class="card__body">
+      <div class="hint">
+        Файлы сайта лежат в домашнем каталоге владельца: все его сайты доступны по одному логину
+        (колонка «UNIX» в разделе «Пользователи»), каталог при входе — «Каталог» этого аккаунта.
+        Пароль и SSH-ключ меняются в карточке владельца.
+      </div>
+      <div class="card__actions">
+        <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'users'}) }}">Открыть пользователей</a>
+        <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'sftp', site: siteId}) }}">SFTP-доступы</a>
+      </div>
+    </div>
+  </div>
+{% endblock %}

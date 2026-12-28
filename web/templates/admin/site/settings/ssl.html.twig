@@ -1,0 +1,59 @@
+{% extends 'admin/site/settings/layout.html.twig' %}
+{% import 'admin/_partials/icons.html.twig' as icons %}
+{% set domain = site.domain|default('—') %}
+
+{% block settings_content %}
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">SSL-сертификат</h2><span class="card__sub">Let’s Encrypt</span></div>
+    <div class="card__body">
+      {% if certificate is not null %}
+        <div class="kv-row"><span class="u-muted">Статус</span><span class="bd bd--{{ certificate.status|default('') == 'active' ? 'ok' : 'muted' }}">{{ certificate.status|default('—')|b200_status }}</span></div>
+        <div class="kv-row"><span class="u-muted">Домены</span><span>{{ certificate.domains is iterable ? certificate.domains|join(', ') : certificate.domains|default(domain) }}</span></div>
+        <div class="kv-row"><span class="u-muted">Истекает</span><span>{{ certificate.expires_at|default('—')|b200_date }}</span></div>
+      {% else %}
+        <div class="empty">Сертификат ещё не выпущен: сайт работает по HTTP.</div>
+      {% endif %}
+      <div class="card__actions">
+        <form method="post" action="{{ path('panel_site_settings', {id: siteId, tab: 'ssl'}) }}" data-submit-state>
+          <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+          <input type="hidden" name="action" value="issue">
+          <button class="btn btn--sm btn--primary" type="submit" data-submit-button data-confirm="Выпустить SSL-сертификат Let’s Encrypt для «{{ domain }}»?">{{ icons.action('ssl') }}Выпустить SSL</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card__head"><h2 class="card__title">HTTPS и HTTP/2</h2><span class="card__sub">параметры vhost</span></div>
+    <div class="card__body">
+      <form method="post" class="form" action="{{ path('panel_site_settings', {id: siteId, tab: 'ssl'}) }}" data-submit-state>
+        <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
+        <div class="field">
+          <input type="hidden" name="https_enabled" value="0">
+          <label class="check">
+            <input type="checkbox" name="https_enabled" value="1" {{ site.https_enabled|default(false) ? 'checked' }}>
+            <span>HTTPS включён</span>
+          </label>
+          <div class="hint">Доступно после выпуска сертификата.</div>
+        </div>
+        <div class="field">
+          <input type="hidden" name="https_redirect" value="0">
+          <label class="check">
+            <input type="checkbox" name="https_redirect" value="1" {{ site.https_redirect|default(false) ? 'checked' }}>
+            <span>Перенаправлять HTTP на HTTPS</span>
+          </label>
+        </div>
+        <div class="field">
+          <input type="hidden" name="http2" value="0">
+          <label class="check">
+            <input type="checkbox" name="http2" value="1" {{ site.http2|default(false) ? 'checked' }}>
+            <span>HTTP/2</span>
+          </label>
+        </div>
+        <div class="form__actions">
+          <button class="btn btn--primary" type="submit" data-submit-button>Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endblock %}
