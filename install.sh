@@ -7,7 +7,7 @@ set -euo pipefail
 # The release version is read from VERSION (local file or mirror); an explicit
 # BASE200_VERSION is only an emergency override for a custom build.
 BASE200_VER="${BASE200_VERSION:-}"
-MIRROR="${BASE200_MIRROR:-https://base200.ru}"
+MIRROR="${BASE200_MIRROR:-https://release.base200.ru}"
 BIN_DIR="${BASE200_BIN_DIR:-/usr/local/bin}"
 # Only `base200` is a user-facing command; daemon and helper are services.
 LIB_DIR="/usr/lib/base200"
@@ -149,7 +149,7 @@ while [[ $# -gt 0 ]]; do
       cat <<'EOF'
 Использование: bash install.sh [--mirror URL]  (от root; sudo только если вы не root)
 
-  --mirror URL  Зеркало бинарников (по умолчанию https://base200.ru; можно
+  --mirror URL  Зеркало бинарников (по умолчанию https://release.base200.ru; можно
                 задать BASE200_MIRROR). Допустимы https://... или абсолютный
                 путь каталога; http://localhost:PORT — только для dev. Не
                 используется, если бинарники лежат рядом с install.sh.
@@ -172,7 +172,7 @@ API и порты выбранных сервисов считаются зан�
 компоненты — из BASE200_PHP_VERSIONS, BASE200_DATABASES, BASE200_CACHE,
 BASE200_TOOLS и BASE200_EXTRAS. Значения проверяются по whitelist.
 
-До публикации артефактов на base200.ru: соберите base200, base200d и
+До публикации артефактов на release.base200.ru: соберите base200, base200d и
 base200helper в Ubuntu-ВМ, положите рядом с install.sh и запустите bash ./install.sh
 EOF
       exit 0

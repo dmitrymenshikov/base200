@@ -47,7 +47,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		PanelDomain:   "",
-		UpdatesMirror: "https://base200.ru",
+		UpdatesMirror: "https://release.base200.ru",
 		UpdatesAuto:   false,
 		APISocket:     "/run/base200/api.sock",
 		HelperSocket:  "/run/base200/helper.sock",

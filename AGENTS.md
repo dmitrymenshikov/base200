@@ -1,6 +1,6 @@
 # AGENTS.md — Base200
 
-Автономная панель хостинга для Ubuntu 24+: Go 1.22 (`cmd/`, `internal/`) + Symfony 7.4 / PHP 8.4 (`web/`). Одна версия на всё (`VERSION`, сейчас `0.4.4`).
+Автономная панель хостинга для Ubuntu 24+: Go 1.22 (`cmd/`, `internal/`) + Symfony 7.4 / PHP 8.4 (`web/`). Одна версия на всё (`VERSION`, сейчас `0.4.5`).
 
 ## Где искать истину
 
@@ -32,6 +32,12 @@
 - Панель — системный сайт `/usr/share/base200/web`, пул `base200-panel`, vhost `panel.domain`; не запись в `sites`. Нет `base200 web *` и `--with-web`; `base200 update` обновляет ядро и веб одной операцией.
 - Новый раздел панели = запись в `web/src/Resource/ResourceRegistry.php` + `web/config/domains/<domain>_services.yaml`, общие Twig-шаблоны; отдельный контроллер не нужен.
 
+## Релизные заметки (CHANGELOG)
+
+- Раздел версии в `CHANGELOG.md` пишется для пользователя панели: что изменилось в работе, без внутренних деталей реализации (`os.Stat`, root-helper, пути `/etc/...`, имена функций и т.п.).
+- Хорошо: «Исправлена ошибка установки SSL-сертификата для панели управления».
+- Плохо: «Панель переключает nginx-vhost на сертификат, проверка наличия файлов идёт через root-helper, а не os.Stat от имени демона».
+
 ## Изменения данных и сидов
 
 - Миграции ядра встраиваются: добавить `internal/store/schema_vN.sql`, включить его в `//go:embed` и увеличить `schemaVersion`; применяются при `Open()` через `PRAGMA user_version`.
@@ -43,6 +49,6 @@
 - Цвет отключается `NO_COLOR`; для скриптов `--output json|yaml`.
 - SSL/HTTP-01: webroot — `/var/www/base200-acme` (`internal/paths.AcmeWebroot`). Каталог обязан быть вне `/var/lib/base200` (`0750 base200:base200`, www-data не имеет права входа — любой challenge отвечает 403 при формально верном vhost). `return 301` в vhost допустим только внутри `location /`: server-level `return` выполняется в фазе server-rewrite до выбора location и съедает `/.well-known/acme-challenge/`. Домен панели выпускается тем же webroot: блок на :80 пишет ядро (`base200-panel-acme.conf`), 443-блок (`base200-panel-tls.conf`) появляется после выпуска.
 - Дефолт PHP 8.4; при `503` от `ppa:ondrej/php` установщик откатывается на 8.3. `process_control_timeout=10` в FPM и фоновый job `php.fpm.reload` защищают панель от 502 при применении сайта — не делай reload FPM внутри HTTP-запроса.
-- Зеркало `https://base200.ru`: `VERSION` без `v`, бинарники `<имя>-<arch>`, `base200-web-<arch>.tar.gz`, `SHA256SUMS`; отсутствие сумм/артефакта — предупреждение, не ошибка; GPG пока нет. Релиз — тег `v<VER>` (совпадает с `VERSION`) в `main`: `.github/workflows/release.yml` собирает 6 бинарников (`CGO_ENABLED=0`, `-ldflags -X internal/build.{Version,Commit,Date}`), два веб-архива, `SHA256SUMS`, подписывает секретом `BASE200_SECRET` и публикует GitHub Release.
+- Зеркало `https://release.base200.ru`: `VERSION` без `v`, бинарники `<имя>-<arch>`, `base200-web-<arch>.tar.gz`, `SHA256SUMS`; отсутствие сумм/артефакта — предупреждение, не ошибка; GPG пока нет. Релиз — тег `v<VER>` (совпадает с `VERSION`) в `main`: `.github/workflows/release.yml` собирает 6 бинарников (`CGO_ENABLED=0`, `-ldflags -X internal/build.{Version,Commit,Date}`), два веб-архива, `SHA256SUMS`, подписывает секретом `BASE200_SECRET` и публикует GitHub Release.
 - Неинтерактивная установка: `BASE200_PROFILE=standard|custom`, `BASE200_PHP_VERSIONS`, `BASE200_DATABASES`, `BASE200_CACHE`, `BASE200_TOOLS`, `BASE200_EXTRAS`, `BASE200_MIRROR` / `--mirror`; без TTY — `standard`.
 - Smoke-проверка: `base200 version; base200 status; systemctl is-active base200d base200helper nginx php8.4-fpm; base200 site list; base200 php versions`. Тестовый сайт: `base200 site create demo --domain demo.local --preset symfony7 --index-content '<?php echo "OK";'`, затем `curl -s -H 'Host: demo.local' http://127.0.0.1/`; удалить `base200 site delete demo`. Тестовые ВМ удалять (`orb delete base200-*`).

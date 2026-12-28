@@ -256,9 +256,11 @@
                     {% if section == 'db-users' %}
                       {% set identifier = row.username|default('') %}
                     {% endif %}
+                    {# Токены временно скрыты из интерфейса.
                     {% if section == 'users' %}
                       <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'tokens', user: row.id|default(0)}) }}">{{ icons.action('tokens') }}Токены</a>
                     {% endif %}
+                    #}
                     {% if section == 'databases' %}
                       <a class="btn btn--sm btn--ghost" href="{{ path('panel_resource_list', {section: 'db-users', db: row.id|default(0)}) }}">{{ icons.action('users') }}Пользователи</a>
                     {% endif %}

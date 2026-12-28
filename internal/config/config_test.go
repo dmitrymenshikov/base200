@@ -8,7 +8,7 @@ import (
 
 func TestDefault(t *testing.T) {
 	c := Default()
-	if c.UpdatesMirror != "https://base200.ru" {
+	if c.UpdatesMirror != "https://release.base200.ru" {
 		t.Fatalf("mirror = %q", c.UpdatesMirror)
 	}
 	if c.PHPDefault != "8.4" {

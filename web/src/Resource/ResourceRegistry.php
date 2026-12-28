@@ -44,7 +44,11 @@ final class ResourceRegistry
                         'hint' => '−1 — без ограничения, 0 — нельзя создавать. Основной SFTP-доступ аккаунта этот лимит не расходует'],
                 ],
                 'create' => true, 'update' => true, 'delete' => true, 'admin_only' => true,
-                'actions' => ['sites' => 'Сайты', 'tokens' => 'Токены'],
+                'actions' => [
+                    'sites' => 'Сайты',
+                    // Токены временно скрыты из интерфейса.
+                    // 'tokens' => 'Токены',
+                ],
             ],
             'tokens' => [
                 'title' => 'Bearer-токены', 'group' => 'access',
