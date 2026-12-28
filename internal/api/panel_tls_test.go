@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/pem"
 	"net/http"
@@ -49,6 +50,48 @@ func TestSelfSignedPanelCertCoversAddresses(t *testing.T) {
 
 // The panel pool file also carries APP_SECRET: renaming the panel must touch
 // exactly three env lines and nothing else.
+// The panel vhost must switch to the Let's Encrypt certificate even though
+// /etc/letsencrypt/live is unreadable by the base200 daemon user: the root
+// helper is the one that checks the files.
+func TestEnsurePanelUsesIssuedCertificate(t *testing.T) {
+	env := newTestEnv(t, ModeLocal)
+	certDir := t.TempDir()
+	origCert, origKey := panelSelfSignedCertPath, panelSelfSignedKeyPath
+	panelSelfSignedCertPath = filepath.Join(certDir, "panel.crt")
+	panelSelfSignedKeyPath = filepath.Join(certDir, "panel.key")
+	origPools := panelPoolPaths
+	panelPoolPaths = func() []string { return nil }
+	t.Cleanup(func() {
+		panelSelfSignedCertPath, panelSelfSignedKeyPath = origCert, origKey
+		panelPoolPaths = origPools
+	})
+	env.helper.files[sites.PanelConfigPath] = []byte(strings.Join([]string{
+		"server {",
+		"    listen 8888;",
+		"    server_name panel.example.com;",
+		"    include " + sites.PanelServerInclude + ";",
+		"}",
+	}, "\n"))
+	env.helper.files[sites.PanelServerInclude] = []byte("    root /usr/share/base200/web/public;\n")
+	const certPath = "/etc/letsencrypt/live/panel.example.com/fullchain.pem"
+	const keyPath = "/etc/letsencrypt/live/panel.example.com/privkey.pem"
+	if _, err := env.store.CreateCertificate(context.Background(), panelCertificateSiteID,
+		[]string{"panel.example.com"}, certPath, keyPath, "2027-03-28T00:00:00Z", "Let's Encrypt"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.server.EnsurePanel(); err != nil {
+		t.Fatal(err)
+	}
+	vhost := string(env.helper.files[sites.PanelConfigPath])
+	if !strings.Contains(vhost, "ssl_certificate "+certPath+";") {
+		t.Errorf("vhost did not switch to the issued certificate:\n%s", vhost)
+	}
+	if strings.Contains(vhost, panelSelfSignedCertPath) {
+		t.Errorf("vhost still uses the self-signed certificate:\n%s", vhost)
+	}
+}
+
 func TestPanelPoolConfigRenamesPanel(t *testing.T) {
 	pool := strings.Join([]string{
 		"[base200-panel]",

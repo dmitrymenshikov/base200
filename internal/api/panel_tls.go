@@ -197,18 +197,22 @@ func (s *Server) refreshPanelACMEVhost() error {
 const panelCertificateSiteID int64 = 0
 
 // panelCertificate returns the active certbot certificate of the panel domain,
-// but only while its files are still on disk: a row can outlive them (revoked
+// but only while its files are still readable: a row can outlive them (revoked
 // outside the panel, deleted /etc/letsencrypt/live) and nginx refuses to start
-// with a missing certificate file.
+// with a missing certificate file. The daemon runs as base200 while
+// /etc/letsencrypt/live is 0700 root, so the check must go through the root
+// helper instead of os.Stat — otherwise a valid Let's Encrypt certificate is
+// treated as missing and the self-signed one stays in the vhost.
 func (s *Server) panelCertificate() *store.Certificate {
 	cert, err := s.store.GetSiteCertificate(context.Background(), panelCertificateSiteID)
 	if err != nil || cert == nil {
 		return nil
 	}
-	for _, path := range []string{cert.CertPath, cert.KeyPath} {
-		if _, err := os.Stat(path); err != nil {
-			return nil
-		}
+	if _, _, err := s.helper.CertInfo(cert.CertPath); err != nil {
+		return nil
+	}
+	if _, err := s.helper.ReadCertFile(cert.KeyPath); err != nil {
+		return nil
 	}
 
 	return cert

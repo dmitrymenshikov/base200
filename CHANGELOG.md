@@ -2,6 +2,12 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версионирование — [SemVer](https://semver.org/lang/ru/). Версия в `VERSION` пишется без `v`, тег — с `v`.
 
+## [0.4.4] — 2026-12-28
+
+### Исправлено
+
+- Панель переключает nginx-vhost на выпущенный сертификат Let's Encrypt, хотя `/etc/letsencrypt/live` недоступен пользователю `base200`: проверка наличия файлов идёт через root-helper, а не `os.Stat` от имени демона.
+
 ## [0.4.3] — 2026-12-28
 
 ### Добавлено
@@ -95,6 +101,7 @@
 - Релиз: 6 бинарников (3 программы × amd64/arm64), веб-архивы, `SHA256SUMS` с подписью `SHA256SUMS.sig`, `base200 update` с проверкой подписи и откатом по `--version`.
 - Удаление: `base200 uninstall` убирает службы, бинарники, веб-панель, nginx/php-fpm, записи и файлы; `--keep-data` сохраняет данные.
 
+[0.4.4]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.4
 [0.4.3]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.3
 [0.4.2]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.2
 [0.4.1]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.1
