@@ -2,6 +2,12 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версионирование — [SemVer](https://semver.org/lang/ru/). Версия в `VERSION` пишется без `v`, тег — с `v`.
 
+## [0.4.9] — 2026-12-29
+
+### Изменено
+
+- При создании сайта в поле дополнительных имён автоматически подставляется `www.<домен>`; подстановку можно удалить или изменить вручную.
+
 ## [0.4.8] — 2026-12-29
 
 ### Исправлено
@@ -127,6 +133,7 @@
 - Релиз: 6 бинарников (3 программы × amd64/arm64), веб-архивы, `SHA256SUMS` с подписью `SHA256SUMS.sig`, `base200 update` с проверкой подписи и откатом по `--version`.
 - Удаление: `base200 uninstall` убирает службы, бинарники, веб-панель, nginx/php-fpm, записи и файлы; `--keep-data` сохраняет данные.
 
+[0.4.9]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.9
 [0.4.8]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.8
 [0.4.7]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.7
 [0.4.6]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.6

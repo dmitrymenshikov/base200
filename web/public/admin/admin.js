@@ -9,6 +9,7 @@
     initSiteDatabasesDialog();
     initSubmitState();
     initSlug();
+    initDefaultAliases();
     initGeneratedPasswords();
     initAutoSubmit();
     initSiteSizes();
@@ -541,6 +542,36 @@
       target.value = next;
       if (preview) preview.textContent = next || '—';
     };
+    source.addEventListener('input', sync);
+    source.addEventListener('change', sync);
+    source.addEventListener('blur', sync);
+    sync();
+  }
+
+  // A new site gets www.<domain> as an alias automatically; the operator can
+  // remove or edit it and the field then stops being overwritten.
+  function initDefaultAliases() {
+    var source = document.querySelector('[data-slug-source]');
+    if (!source || !source.form) return;
+    var aliases = source.form.querySelector('[name="aliases"]');
+    var slug = source.form.querySelector('[data-slug-target]');
+    if (!aliases || (slug && slug.dataset.slugMode !== 'create')) return;
+    var auto = '';
+    var touched = aliases.value !== '';
+    function desired() {
+      var domain = source.value.trim().toLowerCase();
+      if (!domain || domain.indexOf('www.') === 0) return '';
+      return 'www.' + domain;
+    }
+    function sync() {
+      if (touched || aliases.value !== auto) return;
+      var next = desired();
+      aliases.value = next;
+      auto = next;
+    }
+    aliases.addEventListener('input', function () {
+      touched = aliases.value !== auto;
+    });
     source.addEventListener('input', sync);
     source.addEventListener('change', sync);
     source.addEventListener('blur', sync);

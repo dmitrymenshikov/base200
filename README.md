@@ -2,7 +2,7 @@
 
 Автономная панель хостинга для Ubuntu 24+: сайты, PHP, базы данных, SSL, бэкапы и мониторинг на одном сервере. Одна команда установки, CLI `base200` и веб-панель на Symfony. Без облака, внешних сервисов и серверов лицензий.
 
-Текущая версия — `0.4.8` ([`VERSION`](VERSION)).
+Текущая версия — `0.4.9` ([`VERSION`](VERSION)).
 
 ## Возможности
 
@@ -31,7 +31,7 @@ curl -fsSL https://github.com/dmitrymenshikov/base200/releases/latest/download/i
   | sudo env BASE200_MIRROR=https://github.com/dmitrymenshikov/base200/releases/latest/download bash
 ```
 
-Нужна конкретная версия — замените `latest/download` на `download/v0.4.8`: `latest` отдаёт только последнюю, а откат (`base200 update --version`) работает лишь по адресу с тегом. Установленная так панель обновляется с того же канала (`base200 update`).
+Нужна конкретная версия — замените `latest/download` на `download/v0.4.9`: `latest` отдаёт только последнюю, а откат (`base200 update --version`) работает лишь по адресу с тегом. Установленная так панель обновляется с того же канала (`base200 update`).
 
 ### Из исходников: без git и без клона
 
@@ -40,7 +40,7 @@ curl -fsSL https://github.com/dmitrymenshikov/base200/releases/latest/download/i
 ```bash
 sudo apt-get install -y golang-go
 mkdir -p /tmp/base200-src
-curl -fsSL https://github.com/dmitrymenshikov/base200/archive/refs/tags/v0.4.8.tar.gz \
+curl -fsSL https://github.com/dmitrymenshikov/base200/archive/refs/tags/v0.4.9.tar.gz \
   | sudo tar -xz -C /tmp/base200-src --strip-components=1
 sudo bash /tmp/base200-src/scripts/from-source.sh
 ```
@@ -75,7 +75,7 @@ base200 --help                     # все команды
 ```bash
 base200 update --check    # installed/available, код выхода 10 — есть обновление
 base200 update            # ядро + веб-панель, миграции, перезапуск
-base200 update --version 0.4.8 --mirror https://github.com/dmitrymenshikov/base200/releases/download/v0.4.8
+base200 update --version 0.4.9 --mirror https://github.com/dmitrymenshikov/base200/releases/download/v0.4.9
 ```
 
 Канал обновления — `updates_mirror` в `/etc/base200/config.toml`, по умолчанию тот, с которого ставили. Каждый релиз подписан: `SHA256SUMS.sig` проверяется вшитым публичным ключом, откат — только явным `--version`. Удаление панели — `base200 uninstall` (`--keep-data` сохраняет данные).
