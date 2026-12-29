@@ -27,6 +27,7 @@ type createSiteRequest struct {
 	PHPSettings   map[string]string `json:"php_settings"`
 	OwnerIDs      []int64           `json:"owner_ids"`
 	CanonicalHost string            `json:"canonical_host"`
+	IsActive      *bool             `json:"is_active"`
 	HTTPSRedirect *bool             `json:"https_redirect"`
 	HTTP2         *bool             `json:"http2"`
 	EOLConfirmed  bool              `json:"eol_confirmed"`
@@ -259,6 +260,12 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	site.CanonicalHost = strings.ToLower(strings.TrimSpace(req.CanonicalHost))
+	// New sites are active by default; an explicit false is honoured so
+	// provisioning can also create a site that is kept switched off.
+	site.IsActive = true
+	if req.IsActive != nil {
+		site.IsActive = *req.IsActive
+	}
 	if req.HTTPSRedirect != nil {
 		site.HTTPSRedirect = *req.HTTPSRedirect
 	}
@@ -415,6 +422,31 @@ func (s *Server) applySite(ctx context.Context, site *store.Site) error {
 	}
 	if p.OwnerID != 0 {
 		return fmt.Errorf("preset %q is private; assign a shared administrator preset to the site", site.PresetKey)
+	}
+	if !site.IsActive {
+		// A disabled site has no live nginx config. Removing it with the same
+		// test/rollback cycle prevents a broken neighbour from going down.
+		path := sites.ConfigPath(site.ID)
+		existed, old, err := s.helper.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read previous config: %w", err)
+		}
+		if !existed {
+			return s.store.SetSiteConfig(ctx, site.ID, path, "")
+		}
+		if err := s.helper.RemovePath(path, false); err != nil {
+			return err
+		}
+		valid, output, err := s.helper.NginxTest()
+		if err != nil || !valid {
+			_ = s.helper.WriteConfig(path, string(old), 0o644)
+			return fmt.Errorf("nginx test failed: %s", strings.TrimSpace(output))
+		}
+		if err := s.helper.NginxReload(); err != nil {
+			_ = s.helper.WriteConfig(path, string(old), 0o644)
+			return fmt.Errorf("nginx reload: %w", err)
+		}
+		return s.store.SetSiteConfig(ctx, site.ID, path, "")
 	}
 	https, certPath, keyPath := false, "", ""
 	if cert, err := s.store.GetSiteCertificate(ctx, site.ID); err == nil && site.HTTPSEnabled {
