@@ -2,6 +2,12 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версионирование — [SemVer](https://semver.org/lang/ru/). Версия в `VERSION` пишется без `v`, тег — с `v`.
 
+## [0.5.0] — 2026-12-29
+
+### Добавлено
+
+- Передача сайта другому пользователю: файлы сайта переносятся в каталог нового владельца, привязанные базы данных, задания cron и резервные копии переходят вместе с сайтом, а прежний владелец теряет к нему доступ.
+
 ## [0.4.15] — 2026-12-29
 
 ### Изменено
@@ -169,6 +175,7 @@
 - Релиз: 6 бинарников (3 программы × amd64/arm64), веб-архивы, `SHA256SUMS` с подписью `SHA256SUMS.sig`, `base200 update` с проверкой подписи и откатом по `--version`.
 - Удаление: `base200 uninstall` убирает службы, бинарники, веб-панель, nginx/php-fpm, записи и файлы; `--keep-data` сохраняет данные.
 
+[0.5.0]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.5.0
 [0.4.15]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.15
 [0.4.14]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.14
 [0.4.13]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.13

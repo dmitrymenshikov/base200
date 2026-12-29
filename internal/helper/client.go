@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -208,6 +209,14 @@ func (c *Client) RemovePath(path string, recursive bool) error {
 		v = "1"
 	}
 	_, err := c.Call(OpRemovePath, map[string]string{"path": path, "recursive": v})
+	return err
+}
+
+// MoveSite moves a site directory to another owner's home and chowns it.
+func (c *Client) MoveSite(src, dst, owner string) error {
+	_, err := c.CallLong(OpMoveSite, map[string]string{
+		"src": filepath.Clean(src), "dst": filepath.Clean(dst), "owner": owner,
+	}, 60*time.Second)
 	return err
 }
 

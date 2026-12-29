@@ -37,6 +37,7 @@ const (
 	OpListDir     = "list_dir"
 	OpRemovePath  = "remove_path"
 	OpChown       = "chown"
+	OpMoveSite    = "move_site"
 	OpChmod       = "chmod"
 	OpNginxTest   = "nginx_test"
 	OpNginxReload = "nginx_reload"
@@ -263,6 +264,46 @@ func siteRootOf(p string) string {
 		}
 	}
 	return clean
+}
+
+// ValidateMoveSite restricts site transfers to a managed site root and a
+// destination in the target owner's home (or a legacy root for rollback).
+func ValidateMoveSite(src, dst, owner string) error {
+	if err := ValidatePath(src); err != nil {
+		return err
+	}
+	if err := ValidatePath(dst); err != nil {
+		return err
+	}
+	cleanSrc := filepath.Clean(src)
+	cleanDst := filepath.Clean(dst)
+	if !strings.HasPrefix(cleanSrc, "/var/www/") || !validSiteRootDir(cleanSrc) {
+		return fmt.Errorf("source %q is not a managed site root", cleanSrc)
+	}
+	if cleanSrc == cleanDst {
+		return fmt.Errorf("source and destination are the same")
+	}
+	if strings.HasPrefix(cleanDst, "/var/www/users/") {
+		if err := ValidateSFTPUsername(owner); err != nil {
+			return fmt.Errorf("owner %q is not allowed", owner)
+		}
+		rest := strings.TrimPrefix(cleanDst, "/var/www/users/")
+		parts := strings.Split(rest, "/")
+		if len(parts) != 3 || parts[1] != "sites" || !reLogin.MatchString(parts[0]) ||
+			!reSiteSlug.MatchString(parts[2]) || parts[0] != owner {
+			return fmt.Errorf("destination %q is not a valid site root for %s", cleanDst, owner)
+		}
+		return nil
+	}
+	if owner != "root" && owner != "www-data" {
+		return fmt.Errorf("legacy destination requires www-data owner")
+	}
+	rest := strings.TrimPrefix(cleanDst, "/var/www/")
+	if strings.Contains(rest, "/") || rest == "users" || rest == "base200-acme" || rest == ".sftp-keys" ||
+		!reSiteSlug.MatchString(rest) {
+		return fmt.Errorf("destination %q is not a valid site root", cleanDst)
+	}
+	return nil
 }
 
 // ValidateChown restricts ownership changes to a few known service accounts

@@ -46,6 +46,7 @@
                 <option value="{{ value }}" {{ (value ~ '') == (ownerId ~ '') ? 'selected' }}>{{ label }}</option>
               {% endfor %}
             </select>
+            <div class="hint">Передача сайта перенесёт его файлы в домашний каталог нового владельца и сменит владельца файлов; привязанные базы данных и задания cron перейдут вместе с сайтом.</div>
           </div>
         {% endif %}
         <div class="field">

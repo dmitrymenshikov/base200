@@ -38,6 +38,7 @@ type fakeHelper struct {
 	files          map[string][]byte
 	removed        []string
 	chowned        []string
+	movedSites     []string
 	reloads        int
 	nginxValid     bool
 	rebootUnits    []string
@@ -96,6 +97,10 @@ func (f *fakeHelper) RemovePath(path string, _ bool) error {
 }
 func (f *fakeHelper) Chown(path, _ string, _ bool) error {
 	f.chowned = append(f.chowned, path)
+	return f.err
+}
+func (f *fakeHelper) MoveSite(src, dst, owner string) error {
+	f.movedSites = append(f.movedSites, src+"->"+dst+" ("+owner+")")
 	return f.err
 }
 func (f *fakeHelper) NginxTest() (bool, string, error) {

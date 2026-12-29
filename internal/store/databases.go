@@ -502,3 +502,11 @@ func (s *Store) DeleteRedirect(ctx context.Context, id int64) error {
 	}
 	return requireAffected(res)
 }
+
+// SetSiteDatabasesOwner moves databases bound to a site to its new owner.
+func (s *Store) SetSiteDatabasesOwner(ctx context.Context, siteID, ownerID int64) error {
+	_, err := s.DB.ExecContext(ctx,
+		`UPDATE databases SET owner_id = ?, updated_at = ? WHERE id IN (SELECT database_id FROM site_databases WHERE site_id = ?)`,
+		ownerID, nowUTC(), siteID)
+	return err
+}

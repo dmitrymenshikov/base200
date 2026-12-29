@@ -39,6 +39,7 @@ type Helper interface {
 	DirSize(path string) (int64, error)
 	RemovePath(path string, recursive bool) error
 	Chown(path, owner string, recursive bool) error
+	MoveSite(src, dst, owner string) error
 	Chmod(path string, dirMode, fileMode int) error
 	NginxTest() (bool, string, error)
 	NginxReload() error

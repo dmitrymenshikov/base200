@@ -241,11 +241,11 @@ func (s *Store) UpdateSite(ctx context.Context, s2 *Site) error {
 		return err
 	}
 	res, err := s.DB.ExecContext(ctx,
-		`UPDATE sites SET domain = ?, aliases = ?, preset_key = ?, php_version = ?,
+		`UPDATE sites SET root = ?, domain = ?, aliases = ?, preset_key = ?, php_version = ?,
 		 is_active = ?, custom_index = ?, directives = ?, canonical_host = ?,
 		 https_enabled = ?, https_redirect = ?, http2 = ?, config_path = ?,
 		 config_snapshot = ?, php_settings = ?, usage_retention_days = ?, updated_at = ? WHERE id = ?`,
-		s2.Domain, string(data), s2.PresetKey, s2.PHPVersion, boolInt(s2.IsActive),
+		s2.Root, s2.Domain, string(data), s2.PresetKey, s2.PHPVersion, boolInt(s2.IsActive),
 		s2.CustomIndex, s2.Directives, s2.CanonicalHost, boolInt(s2.HTTPSEnabled),
 		boolInt(s2.HTTPSRedirect), boolInt(s2.HTTP2), s2.ConfigPath, s2.ConfigSnapshot,
 		settings, s2.UsageRetentionDays, nowUTC(), s2.ID)

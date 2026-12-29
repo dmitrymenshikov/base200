@@ -148,3 +148,9 @@ func (s *Store) DeleteCronJob(ctx context.Context, id int64) error {
 	}
 	return requireAffected(res)
 }
+
+// SetSiteCronOwner moves cron jobs attached to a site to its new owner.
+func (s *Store) SetSiteCronOwner(ctx context.Context, siteID, userID int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE cron_jobs SET user_id = ? WHERE site_id = ?`, userID, siteID)
+	return err
+}

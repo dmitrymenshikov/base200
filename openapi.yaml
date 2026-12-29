@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Base200 API
-  version: 0.4.15
+  version: 0.5.0
   description: |
     Base200 REST API. All routes exist on both listeners:
 
@@ -425,6 +425,11 @@ components:
         custom_index: {type: string}
         index_content: {type: string}
         directives: {type: string}
+        owner_ids:
+          type: array
+          items: {type: integer}
+          maxItems: 1
+          description: 'Передать сайт другому клиенту: файлы переезжают в его домашний каталог, базы и cron переходят вместе с сайтом'
     Preset:
       type: object
       properties:

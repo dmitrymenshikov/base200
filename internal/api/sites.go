@@ -651,6 +651,10 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 	oldVersion := site.PHPVersion
 	oldSite := *site
 	oldOwners, _ := s.store.SiteOwnerIDs(r.Context(), id)
+	oldOwnerID := int64(0)
+	if len(oldOwners) > 0 {
+		oldOwnerID = oldOwners[0]
+	}
 	var req updateSiteRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
@@ -748,6 +752,10 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 	if req.Directives != nil {
 		site.Directives = *req.Directives
 	}
+	ownerChanged := false
+	newOwnerID := oldOwnerID
+	var newRoot, oldSystemUser, newSystemUser string
+	movedSite := false
 	if req.OwnerIDs != nil {
 		// Files live in the owner's home and are chowned to that account, so
 		// a site cannot have several (or zero) owners.
@@ -761,10 +769,57 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		newOwnerID = (*req.OwnerIDs)[0]
+		ownerChanged = newOwnerID != oldOwnerID || len(oldOwners) != 1
+		if ownerChanged {
+			if err := s.checkQuota(r.Context(), newOwnerID, quotaSites); err != nil {
+				s.writeQuotaError(w, err)
+				return
+			}
+			newSU, err := s.store.GetSystemUser(r.Context(), newOwnerID)
+			if err != nil || newSU.Username == "" {
+				writeError(w, http.StatusBadRequest, "bad_request", "у нового владельца нет системного аккаунта")
+				return
+			}
+			newSystemUser = newSU.Username
+			newRoot = sites.SiteRoot(site.Name, newSystemUser)
+			if oldOwnerID > 0 {
+				if oldSU, err := s.store.GetSystemUser(r.Context(), oldOwnerID); err == nil {
+					oldSystemUser = oldSU.Username
+				}
+			}
+			if newRoot != site.Root {
+				if s.helper == nil {
+					writeError(w, http.StatusServiceUnavailable, "helper_unavailable", "root helper is unavailable")
+					return
+				}
+				if err := s.helper.MoveSite(site.Root, newRoot, newSystemUser); err != nil {
+					writeError(w, http.StatusBadGateway, "helper_error", "перенос файлов сайта: "+err.Error())
+					return
+				}
+				movedSite = true
+			}
+			site.Root = newRoot
+		}
+	}
+	rollbackMove := func() {
+		if !movedSite || s.helper == nil {
+			return
+		}
+		target := oldSystemUser
+		if target == "" {
+			target = "www-data"
+		}
+		if err := s.helper.MoveSite(newRoot, oldSite.Root, target); err != nil {
+			s.log.Warn("rollback site move", "site", site.Name, "from", newRoot, "to", oldSite.Root, "error", err)
+			return
+		}
+		movedSite = false
 	}
 	if req.IndexContent != nil {
 		indexPath := site.Root + "/public/" + site.CustomIndex
 		if err := s.helper.WriteConfig(indexPath, *req.IndexContent, 0o644); err != nil {
+			rollbackMove()
 			writeError(w, http.StatusBadGateway, "helper_error", err.Error())
 			return
 		}
@@ -774,11 +829,13 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 		if req.OwnerIDs != nil {
 			_ = s.store.SetSiteOwners(r.Context(), id, oldOwners)
 		}
+		rollbackMove()
 	}
 	// Persist before applying: a successful response must never describe a
 	// configuration the database does not know about. Roll back if rendering
 	// or validation of the new config fails.
 	if err := s.store.UpdateSite(r.Context(), site); err != nil {
+		rollbackMove()
 		s.writeStoreError(w, err, "site")
 		return
 	}
@@ -794,6 +851,16 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "apply_failed", err.Error())
 		return
 	}
+	if ownerChanged {
+		// Site-bound databases and scheduled jobs follow the site to its new
+		// owner; backup policies owned by the old owner move as well.
+		_ = s.store.SetSiteDatabasesOwner(r.Context(), id, newOwnerID)
+		_ = s.store.SetSiteCronOwner(r.Context(), id, newOwnerID)
+		s.transferSiteBackupPolicies(r.Context(), id, oldOwnerID, newOwnerID)
+		if err := s.regenerateCron(r); err != nil {
+			s.log.Warn("regenerate cron after site transfer", "site", site.Name, "error", err)
+		}
+	}
 	if oldVersion != site.PHPVersion {
 		// The old FPM master still has the removed pool loaded until reloaded.
 		_ = s.helper.RemovePath(
@@ -802,13 +869,48 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("reload previous php-fpm version", "version", oldVersion, "error", err)
 		}
 	}
-	s.audit(r, "site.update", "site:"+site.Name, map[string]any{
+	audit := map[string]any{
 		"id": site.ID, "domain": site.Domain, "preset": site.PresetKey,
 		"php": site.PHPVersion,
-	})
+	}
+	if ownerChanged {
+		audit["owner_ids"] = []int64{newOwnerID}
+		audit["previous_owner_ids"] = oldOwners
+	}
+	s.audit(r, "site.update", "site:"+site.Name, audit)
 	site, _ = s.store.GetSiteByID(r.Context(), id)
 	s.warnEOL(r, site)
 	writeJSON(w, http.StatusOK, s.SiteView(r.Context(), site))
+}
+
+// transferSiteBackupPolicies hands backup policies that reference the site
+// from the previous owner to the new one, so the old account loses access to
+// the site's archives.
+func (s *Server) transferSiteBackupPolicies(ctx context.Context, siteID, oldOwner, newOwner int64) {
+	if oldOwner == 0 || oldOwner == newOwner {
+		return
+	}
+	policies, err := s.store.ListBackupPolicies(ctx, 0)
+	if err != nil {
+		return
+	}
+	for _, p := range policies {
+		if p.OwnerID != oldOwner {
+			continue
+		}
+		contains := false
+		for _, id := range p.SiteIDs {
+			if id == siteID {
+				contains = true
+				break
+			}
+		}
+		if !contains {
+			continue
+		}
+		_, _ = s.store.UpdateBackupPolicy(ctx, p.ID, newOwner, p.Name,
+			p.SiteIDs, p.DBIDs, p.Schedule, p.Retention, p.CompressionLevel, p.Enabled)
+	}
 }
 
 func (s *Server) applySiteHandler(w http.ResponseWriter, r *http.Request) {

@@ -794,6 +794,57 @@ func (s *Server) execute(req Request) Response {
 			return Response{OK: false, Error: err.Error()}
 		}
 		return Response{OK: true}
+	case OpMoveSite:
+		src := req.Params["src"]
+		dst := req.Params["dst"]
+		owner := req.Params["owner"]
+		if err := ValidateMoveSite(src, dst, owner); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		if err := rejectSymlink(src); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		st, err := os.Lstat(src)
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+			return Response{OK: false, Error: "site root is not a directory"}
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			return Response{OK: false, Error: "destination already exists"}
+		} else if !os.IsNotExist(err) {
+			return Response{OK: false, Error: err.Error()}
+		}
+		u, err := user.Lookup(owner)
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		uid, err1 := strconv.Atoi(u.Uid)
+		gid, err2 := strconv.Atoi(u.Gid)
+		if err1 != nil || err2 != nil {
+			return Response{OK: false, Error: "invalid uid/gid"}
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		if err := filepath.Walk(dst, func(p string, info os.FileInfo, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return nil
+			}
+			return os.Chown(p, uid, gid)
+		}); err != nil {
+			_ = os.Rename(dst, src)
+			return Response{OK: false, Error: err.Error()}
+		}
+		_ = os.Chmod(dst, 0o770)
+		return Response{OK: true, Data: map[string]string{"path": dst}}
 	case OpChown:
 		path := req.Params["path"]
 		owner := req.Params["owner"]
