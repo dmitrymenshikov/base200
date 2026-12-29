@@ -79,14 +79,14 @@
           {% endblock %}
         </div>
       </header>
+      <div class="adm__breadcrumbs">
+        <nav class="adm__crumb" aria-label="Навигационная цепочка">{% block breadcrumb %}<span class="u-muted">Base200</span>{% endblock %}</nav>
+      </div>
       <main class="adm__content" id="main-content" tabindex="-1">
         {% block page_head %}{% endblock %}
         {% include 'admin/_partials/flashes.html.twig' %}
         {% block body %}{% endblock %}
       </main>
-      <footer class="adm__footer">
-        <nav class="adm__crumb" aria-label="Навигационная цепочка">{% block breadcrumb %}<span class="u-muted">Base200</span>{% endblock %}</nav>
-      </footer>
     </div>
   </div>
   <dialog class="confirm" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">

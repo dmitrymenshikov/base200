@@ -69,12 +69,22 @@ final class SiteUiTest extends WebTestCase
         self::assertSelectorExists('dialog#confirm-dialog');
     }
 
-    public function testBreadcrumbsLiveInThePageFooter(): void
+    public function testBreadcrumbsLiveUnderTheHeader(): void
     {
         $this->client->request('GET', '/');
         self::assertResponseIsSuccessful();
-        self::assertSelectorExists('footer.adm__footer .adm__crumb');
+        self::assertSelectorExists('.adm__breadcrumbs .adm__crumb');
         self::assertSelectorNotExists('header.adm__topbar .adm__crumb');
+        self::assertSelectorNotExists('footer .adm__crumb');
+        $html = (string) $this->client->getResponse()->getContent();
+        $headerEnd = strpos($html, '</header>');
+        $crumbs = strpos($html, 'class="adm__breadcrumbs"');
+        $mainStart = strpos($html, '<main');
+        self::assertNotFalse($headerEnd);
+        self::assertNotFalse($crumbs);
+        self::assertNotFalse($mainStart);
+        self::assertGreaterThan($headerEnd, $crumbs, 'breadcrumbs must sit below the header');
+        self::assertLessThan($mainStart, $crumbs, 'breadcrumbs must sit above the page content');
     }
 
     public function testSiteListLoadsDiskSizesLazily(): void
