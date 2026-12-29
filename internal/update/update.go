@@ -220,7 +220,7 @@ func (s *Service) Check(ctx context.Context, force bool) (State, error) {
 	notes, notesURL, notesErr := "", "", ""
 	if newer {
 		notesURL = repositoryNotesURL(available)
-		fetched, fetchErr := s.fetchNotes(ctx, available)
+		fetched, fetchErr := s.fetchNotesBetween(ctx, s.version, available)
 		if fetchErr != nil {
 			notesErr = fetchErr.Error()
 		} else {
@@ -355,6 +355,86 @@ func (s *Service) fetchNotes(ctx context.Context, version string) (string, error
 		return "", fmt.Errorf("раздел %s не найден в CHANGELOG.md", clean)
 	}
 	return section, nil
+}
+
+// fetchNotesBetween downloads the changelog of the target release and returns
+// every release section newer than the installed version up to the target, so
+// an operator who skipped several versions sees the whole chain of changes.
+func (s *Service) fetchNotesBetween(ctx context.Context, installed, version string) (string, error) {
+	clean := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if _, err := parseSemver(clean); err != nil {
+		return "", fmt.Errorf("invalid version for release notes: %w", err)
+	}
+	if !reVersion.MatchString(clean) {
+		return "", fmt.Errorf("invalid version for release notes: %q", version)
+	}
+	from := strings.TrimPrefix(strings.TrimSpace(installed), "v")
+	if from != "" {
+		if _, err := parseSemver(from); err != nil {
+			return "", fmt.Errorf("invalid installed version for release notes: %w", err)
+		}
+	}
+	target := strings.TrimRight(s.notesBaseURL, "/") + "/v" + clean + "/CHANGELOG.md"
+	data, err := s.httpGet(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	section := changelogRange(string(data), from, clean)
+	if section == "" {
+		if from == "" || from == clean {
+			section = changelogSection(string(data), clean)
+		}
+	}
+	if section == "" {
+		return "", fmt.Errorf("разделы для %s не найдены в CHANGELOG.md", clean)
+	}
+	return section, nil
+}
+
+// changelogRange extracts sections of all releases in (from, to] in the order
+// they appear in the changelog, with a version heading for each section.
+func changelogRange(text, from, to string) string {
+	lines := strings.Split(text, "\n")
+	var sections []string
+	var current string
+	var body []string
+	flush := func() {
+		if current == "" {
+			return
+		}
+		if from != "" {
+			if cmp, err := CompareSemver(current, from); err != nil || cmp <= 0 {
+				return
+			}
+		}
+		if cmp, err := CompareSemver(current, to); err != nil || cmp > 0 {
+			return
+		}
+		content := strings.TrimSpace(strings.Join(body, "\n"))
+		heading := "### Версия " + current
+		if content != "" {
+			heading += "\n\n" + content
+		}
+		sections = append(sections, heading)
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## [") {
+			flush()
+			current = ""
+			body = nil
+			rest := trimmed[4:]
+			if end := strings.Index(rest, "]"); end > 0 {
+				current = rest[:end]
+			}
+			continue
+		}
+		if current != "" {
+			body = append(body, line)
+		}
+	}
+	flush()
+	return strings.Join(sections, "\n\n")
 }
 
 func (s *Service) httpGet(ctx context.Context, target string) ([]byte, error) {

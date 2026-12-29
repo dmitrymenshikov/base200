@@ -56,6 +56,22 @@ func TestChangelogSection(t *testing.T) {
 	}
 }
 
+func TestChangelogRangeIncludesSkippedVersions(t *testing.T) {
+	text := "# Changelog\n\n## [0.4.3] — 2026-12-29\n\n- Третья\n\n## [0.4.2] — 2026-12-28\n\n- Вторая\n\n## [0.4.1] — 2026-12-28\n\n- Первая\n\n## [0.4.0] — 2026-12-28\n\n- Старая\n"
+	got := changelogRange(text, "0.4.0", "0.4.3")
+	for _, want := range []string{"### Версия 0.4.3", "Третья", "### Версия 0.4.2", "Вторая", "### Версия 0.4.1", "Первая"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("range missing %q: %q", want, got)
+		}
+	}
+	if strings.Contains(got, "Старая") || strings.Contains(got, "Версия 0.4.0") {
+		t.Fatalf("installed release must not be included: %q", got)
+	}
+	if strings.Index(got, "Версия 0.4.3") > strings.Index(got, "Версия 0.4.2") {
+		t.Fatalf("newest release must come first: %q", got)
+	}
+}
+
 func TestServiceCheckNotesCachingAndRestart(t *testing.T) {
 	var versionHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
