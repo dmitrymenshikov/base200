@@ -334,10 +334,10 @@ func TestFeatureSnippetSettings(t *testing.T) {
 
 func TestIDNCounters(t *testing.T) {
 	for raw, want := range map[string]string{
-		"Пример.РФ":       "xn--e1afmkfd.xn--p1ai",
-		"www.пример.рф":   "www.xn--e1afmkfd.xn--p1ai",
-		"example.com":     "example.com",
-		"EXAMPLE.COM":     "example.com",
+		"Пример.РФ":     "xn--e1afmkfd.xn--p1ai",
+		"www.пример.рф": "www.xn--e1afmkfd.xn--p1ai",
+		"example.com":   "example.com",
+		"EXAMPLE.COM":   "example.com",
 	} {
 		got, err := NormalizeDomain(raw)
 		if err != nil || got != want {
