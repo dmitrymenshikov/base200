@@ -60,18 +60,10 @@ final class ResourceController extends AbstractPanelController
             $columns = array_slice(array_keys($this->scalarRow($items[0])), 0, 7);
         }
         $page = $this->paginate($items, $request);
+        // Disk usage walks every site tree through the root helper. Measuring
+        // it synchronously made the site list wait for every card before the
+        // first byte; sizes are now loaded by the page after it has rendered.
         $siteSizes = [];
-        if ('sites' === $section && $result['ok']) {
-            foreach ($page['items'] as $site) {
-                if (!\is_array($site) || !isset($site['id'])) {
-                    continue;
-                }
-                $siteId = (int) $site['id'];
-                $usage = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/usage');
-                $siteSizes[$siteId] = $usage['ok'] && \is_array($usage['data'])
-                    ? (int) ($usage['data']['total_bytes'] ?? 0) : null;
-            }
-        }
         $siteOptions = $this->options('/api/v1/sites', 'id', 'domain');
         $userOptions = $this->options('/api/v1/users', 'id', 'username');
         $panelDomain = '';
@@ -248,7 +240,12 @@ final class ResourceController extends AbstractPanelController
         $list = fn (string $path): array => $this->listFromApi($path);
         $redirects = $list('/api/v1/sites/'.$siteId.'/redirects');
         $basicAuth = $list('/api/v1/sites/'.$siteId.'/basic-auth');
-        $usageResult = $this->safeCall('GET', '/api/v1/sites/'.$siteId.'/usage');
+        try {
+            $usageData = $this->call('GET', '/api/v1/sites/'.$siteId.'/usage', null, 60);
+            $usageResult = ['ok' => true, 'data' => $usageData];
+        } catch (CoreApiException $e) {
+            $usageResult = ['ok' => false, 'error' => $e->getMessage(), 'data' => []];
+        }
         $usage = $usageResult['ok'] && \is_array($usageResult['data']) ? $usageResult['data'] : [];
 
         $cronJobs = array_values(array_filter(
@@ -377,6 +374,22 @@ final class ResourceController extends AbstractPanelController
         }
 
         return $response;
+    }
+
+    /** Total disk usage of one site, fetched asynchronously by the site list. */
+    #[Route('/r/sites/{id}/usage-size', name: 'panel_site_usage_size', methods: ['GET'], requirements: ['id' => '\d+'])]
+    public function usageSize(string $id): JsonResponse
+    {
+        $siteId = $this->safeNumericId($id);
+        try {
+            $usage = $this->call('GET', '/api/v1/sites/'.$siteId.'/usage', null, 60);
+        } catch (CoreApiException $e) {
+            $status = $e->getCode() >= 400 && $e->getCode() < 600 ? $e->getCode() : 502;
+
+            return new JsonResponse(['ok' => false, 'error' => $e->getMessage()], $status);
+        }
+
+        return new JsonResponse(['ok' => true, 'bytes' => max(0, (int) ($usage['total_bytes'] ?? 0))]);
     }
 
     /** Access/error log tail for one site (FastPanel-style "Журналы"). */

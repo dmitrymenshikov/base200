@@ -43,6 +43,7 @@ final class SiteUiTest extends WebTestCase
             '/api/v1/sites/1/redirects' => [],
             '/api/v1/sites/1/basic-auth' => [],
             '/api/v1/sites/1/workers' => [],
+            '/api/v1/sites/1/usage' => ['site_bytes' => 1024, 'total_bytes' => 2048],
             '/api/v1/sites/1' => $site,
             '/api/v1/sites' => [$site],
             '/api/v1/users' => [['id' => 1, 'username' => 'alice']],
@@ -66,6 +67,22 @@ final class SiteUiTest extends WebTestCase
         self::assertSelectorNotExists('table.tbl');
         self::assertSelectorNotExists('.tab');
         self::assertSelectorExists('dialog#confirm-dialog');
+    }
+
+    public function testSiteListLoadsDiskSizesLazily(): void
+    {
+        StubCoreApi::$calls = [];
+        $this->client->request('GET', '/r/sites');
+        self::assertResponseIsSuccessful();
+        foreach (StubCoreApi::$calls as $call) {
+            self::assertStringNotContainsString('/usage', $call['path'], 'the list must not measure disk synchronously');
+        }
+        self::assertSelectorExists('[data-site-size][data-site-size-url="/r/sites/1/usage-size"]');
+
+        $this->client->request('GET', '/r/sites/1/usage-size');
+        self::assertResponseIsSuccessful();
+        $payload = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertSame(2048, $payload['bytes'] ?? null);
     }
 
     public function testOwnerIsASingleRequiredSelect(): void

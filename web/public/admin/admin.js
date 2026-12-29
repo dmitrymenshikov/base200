@@ -11,6 +11,7 @@
     initSlug();
     initGeneratedPasswords();
     initAutoSubmit();
+    initSiteSizes();
     initJobPolling();
     initSysLoad();
     initEolConfirm();
@@ -562,6 +563,34 @@
         for (var i = 0; i < bytes.length; i++) out += alphabet[bytes[i] % alphabet.length];
         input.value = out;
       });
+    });
+  }
+
+  // Site disk sizes are measured on demand: the list renders immediately and
+  // each card fills its own value as soon as the helper answers.
+  function initSiteSizes() {
+    var items = document.querySelectorAll('[data-site-size]');
+    if (!items.length) return;
+    function formatSize(bytes) {
+      var units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+      var value = Number(bytes) || 0;
+      var i = 0;
+      while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+      return i > 0 ? value.toFixed(1).replace('.', ',') + ' ' + units[i] : Math.round(value) + ' ' + units[i];
+    }
+    items.forEach(function (node) {
+      var url = node.getAttribute('data-site-size-url');
+      if (!url) return;
+      fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (response) {
+          if (!response.ok) throw new Error('usage unavailable');
+          return response.json();
+        })
+        .then(function (data) {
+          if (!data || !data.ok) throw new Error('usage unavailable');
+          node.textContent = formatSize(data.bytes);
+        })
+        .catch(function () { /* keep the placeholder */ });
     });
   }
 

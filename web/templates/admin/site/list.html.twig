@@ -66,7 +66,7 @@
             <div><span class="label">Шаблон</span><span>{{ site.preset_key|default('—') }}</span></div>
             <div><span class="label">Владелец</span><span>{{ owner is not null ? (userOptions[owner]|default(owner)) : 'не назначен' }}</span></div>
             <div><span class="label">Базы</span><span>{{ site.database_ids|default([])|length }}</span></div>
-            <div><span class="label">Размер</span><span>{{ siteSizes[siteId] is defined and siteSizes[siteId] is not null ? siteSizes[siteId]|b200_size : '—' }}</span></div>
+            <div><span class="label">Размер</span><span data-site-size data-site-size-url="{{ path('panel_site_usage_size', {id: siteId}) }}">—</span></div>
           </div>
           <div class="site-tile__foot">
             <a class="btn btn--sm btn--primary" href="{{ path('panel_site_detail', {id: siteId}) }}">Открыть сайт</a>
