@@ -83,6 +83,7 @@ func TestRender(t *testing.T) {
 		"demo.example.com www.demo.example.com",
 		"root /var/www/demo/public;",
 		"index app.php index.html;",
+		"try_files $uri $uri/ /app.php?$query_string;",
 		"fastcgi_pass unix:/run/php/base200-demo.sock;",
 		"return 200;",
 		"access_log /var/log/base200/sites/demo/access.log;",
@@ -97,6 +98,40 @@ func TestRender(t *testing.T) {
 	}
 	if !strings.HasPrefix(config, "# Managed by Base200") {
 		t.Fatal("missing management header")
+	}
+}
+
+func TestRenderFrontControllerFallbacks(t *testing.T) {
+	findPreset := func(key string) string {
+		for _, def := range SystemPresets() {
+			if def.Key == key {
+				return def.Template
+			}
+		}
+		t.Fatalf("preset %q missing", key)
+		return ""
+	}
+	cases := []struct {
+		key         string
+		customIndex string
+		want        string
+	}{
+		{"symfony7", "", "try_files $uri $uri/ /index.php?$query_string;"},
+		{"drupal10", "start.php", "try_files $uri $uri/ /start.php?$query_string;"},
+		{"wordpress6", "app.php", "try_files $uri $uri/ /app.php?$args;"},
+	}
+	for _, tc := range cases {
+		s := &store.Site{
+			Name: "demo", Domain: "demo.example.com", Root: "/var/www/demo",
+			CustomIndex: tc.customIndex,
+		}
+		config, err := Render(findPreset(tc.key), s, SiteFPMSocket(s), false, "", "", nil)
+		if err != nil {
+			t.Fatalf("%s render: %v", tc.key, err)
+		}
+		if !strings.Contains(config, tc.want) {
+			t.Errorf("%s (custom_index=%q) missing %q:\n%s", tc.key, tc.customIndex, tc.want, config)
+		}
 	}
 }
 

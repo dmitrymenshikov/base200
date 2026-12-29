@@ -33,7 +33,10 @@ const phpLocation = `
 {{.Directives}}
 }`
 
-func frontController(tryFiles string) string {
+// frontController builds a front-controller vhost whose fallback targets the
+// site's custom index file (or index.php when none is set).
+func frontController(queryString string) string {
+	tryFiles := "$uri $uri/ /{{if .CustomIndex}}{{.CustomIndex}}{{else}}index.php{{end}}?" + queryString
 	return frontControllerWith(tryFiles, "{{if .CustomIndex}}{{.CustomIndex}} {{end}}index.html")
 }
 
@@ -96,37 +99,37 @@ func SystemPresets() []Definition {
 		{
 			Key: "symfony6", Name: "Symfony 6", Category: "php", Version: "6.x",
 			Description: "Symfony 6 front controller (public/index.php).",
-			Template:    frontController("$uri $uri/ /index.php?$query_string"),
+			Template:    frontController("$query_string"),
 		},
 		{
 			Key: "symfony7", Name: "Symfony 7", Category: "php", Version: "7.x",
 			Description: "Symfony 7 front controller (public/index.php).",
-			Template:    frontController("$uri $uri/ /index.php?$query_string"),
+			Template:    frontController("$query_string"),
 		},
 		{
 			Key: "laravel10", Name: "Laravel 10", Category: "php", Version: "10.x",
 			Description: "Laravel 10 public/index.php front controller.",
-			Template:    frontController("$uri $uri/ /index.php?$query_string"),
+			Template:    frontController("$query_string"),
 		},
 		{
 			Key: "laravel11", Name: "Laravel 11", Category: "php", Version: "11.x",
 			Description: "Laravel 11 public/index.php front controller.",
-			Template:    frontController("$uri $uri/ /index.php?$query_string"),
+			Template:    frontController("$query_string"),
 		},
 		{
 			Key: "wordpress6", Name: "WordPress 6", Category: "php", Version: "6.x",
 			Description: "WordPress permalink support.",
-			Template:    frontController("$uri $uri/ /index.php?$args"),
+			Template:    frontController("$args"),
 		},
 		{
 			Key: "drupal10", Name: "Drupal 10", Category: "php", Version: "10.x",
 			Description: "Drupal 10 index.php front controller.",
-			Template:    frontController("$uri $uri/ /index.php?$query_string"),
+			Template:    frontController("$query_string"),
 		},
 		{
 			Key: "drupal11", Name: "Drupal 11", Category: "php", Version: "11.x",
 			Description: "Drupal 11 index.php front controller.",
-			Template:    frontController("$uri $uri/ /index.php?$query_string"),
+			Template:    frontController("$query_string"),
 		},
 	}
 }
