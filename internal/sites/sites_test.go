@@ -331,3 +331,26 @@ func TestFeatureSnippetSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestIDNCounters(t *testing.T) {
+	for raw, want := range map[string]string{
+		"Пример.РФ":       "xn--e1afmkfd.xn--p1ai",
+		"www.пример.рф":   "www.xn--e1afmkfd.xn--p1ai",
+		"example.com":     "example.com",
+		"EXAMPLE.COM":     "example.com",
+	} {
+		got, err := NormalizeDomain(raw)
+		if err != nil || got != want {
+			t.Errorf("NormalizeDomain(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+	}
+	if got := ToUnicode("xn--e1afmkfd.xn--p1ai"); got != "пример.рф" {
+		t.Errorf("ToUnicode = %q", got)
+	}
+	if err := ValidateDomain("пример.рф"); err != nil {
+		t.Errorf("Unicode domain must validate: %v", err)
+	}
+	if err := ValidateDomain("xn--bad-"); err == nil {
+		t.Error("broken punycode must be rejected")
+	}
+}

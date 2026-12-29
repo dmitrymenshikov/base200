@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Resource;
 
 use App\Core\CoreApi;
+use App\Core\DomainName;
 use App\Core\Exception\CoreApiException;
 use App\Security\Model\PanelUser;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -97,7 +98,9 @@ abstract class AbstractPanelController extends AbstractController
             foreach ($keys as $field) {
                 $part = $row[$field] ?? null;
                 if (null !== $part && '' !== $part && !\is_array($part)) {
-                    $labels[] = (string) $part;
+                    $labels[] = '/api/v1/sites' === $path
+                        ? DomainName::toUnicode((string) $part)
+                        : (string) $part;
                 }
             }
             $options[$key] = [] === $labels ? $key : implode(' · ', $labels);

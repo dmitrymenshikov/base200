@@ -8,6 +8,7 @@ import (
 
 	"github.com/dmitrymenshikov/base200/internal/build"
 	"github.com/dmitrymenshikov/base200/internal/config"
+	"github.com/dmitrymenshikov/base200/internal/sites"
 )
 
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
@@ -182,6 +183,14 @@ func (s *Server) patchConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Key == "panel.domain" && strings.TrimSpace(req.Value) != "" {
+		normalized, err := sites.NormalizeDomain(req.Value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		req.Value = normalized
+	}
 	s.mu.Lock()
 	updated := s.cfg
 	if err := updated.Set(req.Key, req.Value); err != nil {

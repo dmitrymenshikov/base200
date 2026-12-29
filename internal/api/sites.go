@@ -153,7 +153,20 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
-	req.Domain = strings.ToLower(strings.TrimSpace(req.Domain))
+	normalizedDomain, err := sites.NormalizeDomain(req.Domain)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	req.Domain = normalizedDomain
+	if req.Aliases, err = sites.NormalizeAliases(req.Aliases); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if req.CanonicalHost, err = sites.NormalizeCanonicalHost(req.CanonicalHost); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
 	req.PresetKey = strings.TrimSpace(req.PresetKey)
 	if err := sites.ValidateName(req.Name); err != nil {
 		// The UI derives the directory name from the domain. Recover only from
@@ -644,7 +657,11 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Domain != nil {
-		domain := strings.ToLower(strings.TrimSpace(*req.Domain))
+		domain, err := sites.NormalizeDomain(*req.Domain)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
 		if err := sites.ValidateDomain(domain); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
@@ -652,14 +669,19 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 		site.Domain = domain
 	}
 	if req.Aliases != nil {
-		if err := sites.ValidateAliases(*req.Aliases); err != nil {
+		aliases, err := sites.NormalizeAliases(*req.Aliases)
+		if err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		site.Aliases = *req.Aliases
+		site.Aliases = aliases
 	}
 	if req.CanonicalHost != nil {
-		canonical := strings.ToLower(strings.TrimSpace(*req.CanonicalHost))
+		canonical, err := sites.NormalizeCanonicalHost(*req.CanonicalHost)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
 		if err := sites.ValidateCanonicalHost(canonical, site.Domain, site.Aliases); err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return

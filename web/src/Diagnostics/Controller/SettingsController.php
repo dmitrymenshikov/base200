@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Diagnostics\Controller;
 
 use App\Core\CoreApi;
+use App\Core\DomainName;
 use App\Core\Exception\CoreApiException;
 use App\Resource\AbstractPanelController;
 use Symfony\Component\HttpFoundation\Request;
@@ -216,9 +217,11 @@ final class SettingsController extends AbstractPanelController
                 return implode(',', $items);
             case 'text':
             default:
-                if ('panel_domain' === $name && '' !== $value
-                    && 1 !== preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/', $value)) {
-                    throw new \InvalidArgumentException('некорректное имя хоста');
+                if ('panel_domain' === $name && '' !== $value) {
+                    $value = DomainName::toAscii($value);
+                    if (1 !== preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/', $value)) {
+                        throw new \InvalidArgumentException('некорректное имя хоста');
+                    }
                 }
                 if ('updates_mirror' === $name && '' !== $value
                     && 1 !== preg_match('#^https?://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s]*)?$#', $value)) {

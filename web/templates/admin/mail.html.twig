@@ -176,7 +176,7 @@
         <tbody>
           {% for row in activity.senders|default([]) %}
             <tr>
-              <td><code>{{ row.domain }}</code></td>
+              <td><code>{{ row.domain|b200_idn }}</code></td>
               <td>{{ row.site|default('—') }}</td>
               <td>{{ row.per_minute|default(0) }}</td>
               <td>{{ row.last_seen|default('')|b200_date }}</td>
@@ -212,7 +212,7 @@
         <label class="field field--inline"><span class="label">Сайт</span>
           <select class="select" name="site">
             {% for id, domain in siteOptions %}
-              <option value="{{ id }}" {{ selectedSite == id ? 'selected' }}>{{ domain }}</option>
+              <option value="{{ id }}" {{ selectedSite == id ? 'selected' }}>{{ domain|b200_idn }}</option>
             {% endfor %}
           </select>
         </label>
@@ -225,7 +225,7 @@
         <div class="note note--warn" style="margin-top: 12px">{{ dnsError }}</div>
       {% elseif dnsReport is not null %}
         <div class="hint" style="margin: 12px 0">
-          Домен: <code>{{ dnsReport.domain }}</code>
+          Домен: <code>{{ dnsReport.domain|b200_idn }}</code>
           {% if dnsReport.server_ip|default('') != '' %} · IP сервера: <code>{{ dnsReport.server_ip }}</code>{% endif %}
           · режим: {{ dnsReport.mode|default('direct') == 'smarthost' ? 'через внешний SMTP' : 'напрямую' }}
         </div>

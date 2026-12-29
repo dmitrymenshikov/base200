@@ -57,8 +57,10 @@ func ValidateName(name string) error {
 }
 
 // ValidateDomain checks one hostname (no wildcards, no paths, no ports).
+// Unicode hostnames are accepted and validated in their punycode form.
 func ValidateDomain(domain string) error {
-	if len(domain) > 253 || !reDomain.MatchString(domain) {
+	normalized, err := NormalizeDomain(domain)
+	if err != nil || len(normalized) > 253 || !reDomain.MatchString(normalized) {
 		return fmt.Errorf("invalid domain %q", domain)
 	}
 	return nil
@@ -103,11 +105,20 @@ func ValidateCanonicalHost(host, domain string, aliases []string) error {
 	if err := ValidateDomain(host); err != nil {
 		return err
 	}
-	if host == strings.ToLower(domain) {
+	normalizedHost, err := NormalizeDomain(host)
+	if err != nil {
+		return err
+	}
+	normalizedDomain, err := NormalizeDomain(domain)
+	if err != nil {
+		return err
+	}
+	if normalizedHost == normalizedDomain {
 		return nil
 	}
 	for _, alias := range aliases {
-		if host == strings.ToLower(alias) {
+		normalizedAlias, err := NormalizeDomain(alias)
+		if err == nil && normalizedHost == normalizedAlias {
 			return nil
 		}
 	}

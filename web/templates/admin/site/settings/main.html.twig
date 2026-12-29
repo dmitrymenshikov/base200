@@ -8,19 +8,19 @@
         <input type="hidden" name="_token" value="{{ csrf_token('site-settings') }}">
         <div class="field">
           <label class="label" for="s-domain">Домен</label>
-          <input class="input input--locked" id="s-domain" type="text" value="{{ site.domain|default('') }}" readonly aria-readonly="true">
+          <input class="input input--locked" id="s-domain" type="text" value="{{ site.domain|default('')|b200_idn }}" readonly aria-readonly="true">
           <div class="hint">Домен задаётся при создании сайта и не меняется.</div>
         </div>
         <div class="field">
           <label class="label" for="s-aliases">Псевдонимы</label>
           <input class="input" id="s-aliases" name="aliases"
-                 value="{{ site.aliases|default([]) is iterable ? site.aliases|default([])|join(', ') : site.aliases|default('') }}"
+                 value="{{ site.aliases|default([])|b200_idn }}"
                  placeholder="www.example.com, example.org">
           <div class="hint">Дополнительные имена через запятую.</div>
         </div>
         <div class="field">
           <label class="label" for="s-canonical">Основной хост (зеркало)</label>
-          <input class="input" id="s-canonical" name="canonical_host" value="{{ site.canonical_host|default('') }}" placeholder="{{ site.domain|default('example.com') }}">
+          <input class="input" id="s-canonical" name="canonical_host" value="{{ site.canonical_host|default('')|b200_idn }}" placeholder="{{ site.domain|default('example.com')|b200_idn }}">
           <div class="hint">Остальные имена будут перенаправлять на него; пусто — основным считается домен.</div>
         </div>
         <div class="field">

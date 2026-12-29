@@ -120,6 +120,14 @@ func (s *Server) issueCertificate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "at least one domain is required")
 		return
 	}
+	for i, d := range req.Domains {
+		normalized, err := sites.NormalizeDomain(d)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		req.Domains[i] = normalized
+	}
 	output, err := s.helper.Certbot("issue", strings.Join(req.Domains, ","), req.DryRun, "")
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "certbot_error", err.Error())

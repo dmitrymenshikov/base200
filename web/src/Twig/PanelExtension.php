@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Twig;
 
 use App\Core\CoreApi;
+use App\Core\DomainName;
 use App\Dashboard\Service\MetricsSnapshot;
 use App\Resource\ResourceRegistry;
 use App\Security\Service\ThemePreference;
@@ -32,6 +33,7 @@ final class PanelExtension extends AbstractExtension
             new TwigFilter('b200_date', $this->date(...)),
             new TwigFilter('b200_size', $this->size(...)),
             new TwigFilter('b200_status', $this->status(...)),
+            new TwigFilter('b200_idn', $this->idn(...)),
         ];
     }
 
@@ -127,6 +129,16 @@ final class PanelExtension extends AbstractExtension
         } catch (\Throwable) {
             return '—';
         }
+    }
+
+    /** Decodes punycode labels so domains are shown in their native script. */
+    public function idn(mixed $value): string
+    {
+        if (\is_array($value)) {
+            return implode(', ', array_map(fn (mixed $item): string => $this->idn($item), $value));
+        }
+
+        return DomainName::toUnicode((string) $value);
     }
 
     public function date(mixed $value): string

@@ -519,7 +519,12 @@
   // Site directory name is derived from the domain - the operator never
   // types a slug. Mirrors sites.ValidateName (2..32, lowercase, no "--").
   function slugify(value) {
-    var slug = value.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    value = String(value || '').trim().toLowerCase();
+    // Match the server: Cyrillic/IDN domains become punycode before slugging.
+    if (/[^\x00-\x7f]/.test(value)) {
+      try { value = new URL('http://' + value).hostname.toLowerCase(); } catch (e) { /* keep */ }
+    }
+    var slug = value.replace(/[^a-z0-9]+/g, '-');
     while (slug.indexOf('--') !== -1) slug = slug.replace(/--/g, '-');
     slug = slug.replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/g, '');
     if (slug.length < 2) slug = slug ? 'site-' + slug : 'site';

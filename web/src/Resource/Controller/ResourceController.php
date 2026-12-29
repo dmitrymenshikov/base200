@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Resource\Controller;
 
 use App\Core\CoreApi;
+use App\Core\DomainName;
 use App\Core\Exception\CoreApiException;
 use App\Core\OneTimeSecret;
 use App\Resource\AbstractPanelController;
@@ -71,7 +72,7 @@ final class ResourceController extends AbstractPanelController
         if ('ssl' === $section) {
             $config = $this->safeCall('GET', '/api/v1/system/config');
             if ($config['ok'] && \is_array($config['data'])) {
-                $panelDomain = trim((string) ($config['data']['panel_domain'] ?? ''));
+                $panelDomain = DomainName::toUnicode(trim((string) ($config['data']['panel_domain'] ?? '')));
             }
             // Issuance picker: entries without a certificate come first,
             // uncertified panel first of all; sites are ordered newest first
@@ -90,7 +91,7 @@ final class ResourceController extends AbstractPanelController
                 $sslOptions[] = [
                     'kind' => 'site',
                     'value' => (string) $id,
-                    'label' => (string) $row['domain'],
+                    'label' => DomainName::toUnicode((string) $row['domain']),
                     'hint' => 'Сайт',
                     'certified' => isset($certified[$id]),
                     'created_at' => (string) ($row['created_at'] ?? ''),
@@ -1508,7 +1509,7 @@ final class ResourceController extends AbstractPanelController
         if ('sites' === $section && !empty($values['domain'])) {
             // The directory name is always derived from the domain; never trust
             // a stale value left in the hidden field by an earlier attempt.
-            $values['name'] = $this->slug((string) $values['domain']);
+            $values['name'] = $this->slug(DomainName::toAscii((string) $values['domain']));
         }
 
         return $values;

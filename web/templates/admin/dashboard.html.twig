@@ -161,7 +161,7 @@
       <div class="card__body">
         {% for site in sites|slice(0, 8) %}
           <div class="dash-row">
-            <div class="dash-row__main"><a href="{{ path('panel_site_detail', {id: site.id|default(0)}) }}">{{ site.domain|default(site.name|default('site')) }}</a></div>
+            <div class="dash-row__main"><a href="{{ path('panel_site_detail', {id: site.id|default(0)}) }}">{{ site.domain|default(site.name|default('site'))|b200_idn }}</a></div>
             <div class="dash-row__tags">
               {% if sslSiteIds[site.id|default(0)]|default(false) %}<span class="bd bd--ok">SSL</span>{% else %}<span class="bd bd--muted">без SSL</span>{% endif %}
               <span class="bd bd--accent">PHP {{ site.php_version|default('—') }}</span>

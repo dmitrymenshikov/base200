@@ -53,9 +53,9 @@
         <article class="site-tile">
           <div class="site-tile__head">
             <div class="site-tile__title">
-              <a class="site-tile__domain" href="{{ path('panel_site_detail', {id: siteId}) }}">{{ site.domain|default('—') }}</a>
+              <a class="site-tile__domain" href="{{ path('panel_site_detail', {id: siteId}) }}">{{ site.domain|default('—')|b200_idn }}</a>
               {% if site.aliases|default([]) is not empty %}
-                <span class="site-tile__aliases">{{ site.aliases is iterable ? site.aliases|join(', ') : site.aliases }}</span>
+                <span class="site-tile__aliases">{{ (site.aliases is iterable ? site.aliases|join(', ') : site.aliases)|b200_idn }}</span>
               {% endif %}
             </div>
             <span class="bd bd--{{ site.is_active|default(false) ? 'ok' : 'muted' }}">{{ site.is_active|default(false) ? 'Активен' : 'Отключён' }}</span>

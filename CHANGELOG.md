@@ -2,6 +2,12 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версионирование — [SemVer](https://semver.org/lang/ru/). Версия в `VERSION` пишется без `v`, тег — с `v`.
 
+## [0.4.12] — 2026-12-29
+
+### Изменено
+
+- Кириллические домены теперь отображаются в панели в обычном виде, а не в punycode. Домен или псевдоним можно вводить кириллицей — для nginx, SSL и DNS он автоматически преобразуется в нужную форму.
+
 ## [0.4.11] — 2026-12-29
 
 ### Изменено
@@ -145,6 +151,7 @@
 - Релиз: 6 бинарников (3 программы × amd64/arm64), веб-архивы, `SHA256SUMS` с подписью `SHA256SUMS.sig`, `base200 update` с проверкой подписи и откатом по `--version`.
 - Удаление: `base200 uninstall` убирает службы, бинарники, веб-панель, nginx/php-fpm, записи и файлы; `--keep-data` сохраняет данные.
 
+[0.4.12]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.12
 [0.4.11]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.11
 [0.4.10]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.10
 [0.4.9]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.4.9

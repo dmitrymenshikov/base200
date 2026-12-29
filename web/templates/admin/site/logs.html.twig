@@ -1,7 +1,7 @@
 {% extends 'admin/base.html.twig' %}
 {% import 'admin/_partials/icons.html.twig' as icons %}
 
-{% set domain = site.domain|default('—') %}
+{% set domain = site.domain|default('—')|b200_idn %}
 {% set rotate = site.log_rotate|default('daily') %}
 {% set keep = site.log_keep|default(5) %}
 {% set maxMb = site.log_max_mb|default(100) %}

@@ -1,7 +1,7 @@
 {% extends 'admin/base.html.twig' %}
 {% import 'admin/_partials/icons.html.twig' as icons %}
 
-{% set domain = site.domain|default('—') %}
+{% set domain = site.domain|default('—')|b200_idn %}
 {% set siteUrl = (site.https_enabled|default(false) ? 'https://' : 'http://') ~ domain %}
 
 {% block title %}{{ tabLabel }} — Настройки сайта {{ domain }} — {{ parent() }}{% endblock %}

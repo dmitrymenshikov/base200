@@ -1,6 +1,6 @@
 {% extends 'admin/site/settings/layout.html.twig' %}
 {% import 'admin/_partials/icons.html.twig' as icons %}
-{% set domain = site.domain|default('—') %}
+{% set domain = site.domain|default('—')|b200_idn %}
 
 {% block settings_content %}
   <div class="card">
@@ -8,7 +8,7 @@
     <div class="card__body">
       {% if certificate is not null %}
         <div class="kv-row"><span class="u-muted">Статус</span><span class="bd bd--{{ certificate.status|default('') == 'active' ? 'ok' : 'muted' }}">{{ certificate.status|default('—')|b200_status }}</span></div>
-        <div class="kv-row"><span class="u-muted">Домены</span><span>{{ certificate.domains is iterable ? certificate.domains|join(', ') : certificate.domains|default(domain) }}</span></div>
+        <div class="kv-row"><span class="u-muted">Домены</span><span>{{ certificate.domains is iterable ? certificate.domains|b200_idn : (certificate.domains|default(domain)|b200_idn) }}</span></div>
         <div class="kv-row"><span class="u-muted">Истекает</span><span>{{ certificate.expires_at|default('—')|b200_date }}</span></div>
       {% else %}
         <div class="empty">Сертификат ещё не выпущен: сайт работает по HTTP.</div>

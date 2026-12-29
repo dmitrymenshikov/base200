@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Resource\Controller;
 
 use App\Core\CoreApi;
+use App\Core\DomainName;
 use App\Core\Exception\CoreApiException;
 use App\Resource\AbstractPanelController;
 use App\Resource\SiteFeatures;
@@ -137,7 +138,10 @@ final class SiteSettingsController extends AbstractPanelController
                     return;
                 }
                 $changed = [];
-                $aliases = array_values(array_filter(array_map('trim', explode(',', (string) $request->request->get('aliases', '')))));
+                $aliases = array_values(array_filter(array_map(
+                    static fn (string $alias): string => DomainName::toAscii($alias),
+                    array_map('trim', explode(',', (string) $request->request->get('aliases', ''))),
+                )));
                 $currentAliases = \is_array($site['aliases'] ?? null) ? array_values(array_map('strval', $site['aliases'])) : [];
                 if ($aliases !== $currentAliases) {
                     $changed['aliases'] = $aliases;
@@ -147,6 +151,9 @@ final class SiteSettingsController extends AbstractPanelController
                         continue;
                     }
                     $value = trim((string) $request->request->get($field));
+                    if ('canonical_host' === $field) {
+                        $value = DomainName::toAscii($value);
+                    }
                     if ($value !== (string) ($site[$field] ?? '')) {
                         $changed[$field] = $value;
                     }

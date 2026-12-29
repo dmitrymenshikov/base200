@@ -136,7 +136,7 @@
         <tbody>
           {% for row in usage %}
             <tr>
-              <td><a href="{{ path('panel_site_detail', {id: row.site_id}) }}">{{ row.domain }}</a></td>
+              <td><a href="{{ path('panel_site_detail', {id: row.site_id}) }}">{{ row.domain|b200_idn }}</a></td>
               <td>{{ row.requests|number_format(0, ',', ' ') }}</td>
               <td>{{ row.errors_4xx|number_format(0, ',', ' ') }}</td>
               <td>{% if row.errors_5xx|default(0) > 0 %}<span class="bd bd--dn">{{ row.errors_5xx|number_format(0, ',', ' ') }}</span>{% else %}0{% endif %}</td>

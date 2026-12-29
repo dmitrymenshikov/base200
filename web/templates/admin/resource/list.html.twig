@@ -16,7 +16,7 @@
             <select class="select" name="site" data-auto-submit aria-label="Выберите сайт">
               <option value="">— все сайты —</option>
               {% for id, domain in siteOptions|default({}) %}
-                <option value="{{ id }}" {{ (site|default('') ~ '') == (id ~ '') ? 'selected' }}>{{ domain }}</option>
+                <option value="{{ id }}" {{ (site|default('') ~ '') == (id ~ '') ? 'selected' }}>{{ domain|b200_idn }}</option>
               {% endfor %}
             </select>
           </label>
@@ -193,7 +193,7 @@
             <tbody>
               {% for item in items %}
                 {% set row = item %}
-                {% set row_label = row.domain|default(row.name|default(row.username|default(row.id|default('запись')))) %}
+                {% set row_label = row.domain|default(row.name|default(row.username|default(row.id|default('запись'))))|b200_idn %}
                 <tr>
                   {% for key, label in columns %}
                     <td>
@@ -228,6 +228,10 @@
                             <div class="hint tbl-hint u-danger">Ошибка задания #{{ job.id }}: {{ job.error|default('неизвестная ошибка') }}</div>
                           {% elseif row.detail|default('') %}<div class="hint tbl-hint">{{ row.detail }}</div>{% endif %}
                         {% endif %}
+                      {%- elseif key in ['domain', 'site_domain', 'canonical_host'] -%}
+                        {{ value|b200_idn }}
+                      {%- elseif key == 'domains' -%}
+                        {{ value|b200_idn }}
                       {%- elseif key in ['created_at', 'updated_at', 'expires_at', 'renewed_at', 'eol_date', 'time'] -%}
                         {{ value|b200_date }}
                       {%- elseif key in ['size_bytes', 'bytes', 'size'] -%}
@@ -332,7 +336,7 @@
                     {% if section == 'ssl' and is_granted('ROLE_ADMIN') %}
                       <form method="post" action="{{ path('panel_resource_action', {section: 'ssl', id: row.id|default(0), action: 'revoke'}) }}" class="inline-form" data-submit-state>
                         <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-                        <button class="btn btn--sm btn--danger" type="submit" data-submit-button data-confirm="Отозвать сертификат #{{ row.id|default(0) }} для «{{ (row.domains is iterable ? row.domains|join(', ') : row.domains|default(row.site_id|default('—'))) }}»?">{{ icons.action('revoke') }}Отозвать</button>
+                        <button class="btn btn--sm btn--danger" type="submit" data-submit-button data-confirm="Отозвать сертификат #{{ row.id|default(0) }} для «{{ row.domains is iterable ? row.domains|b200_idn : (row.domains|default(row.site_id|default('—'))|b200_idn) }}»?">{{ icons.action('revoke') }}Отозвать</button>
                       </form>
                     {% endif %}
                     {% if section == 'backups' %}

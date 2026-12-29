@@ -1,7 +1,7 @@
 {% extends 'admin/base.html.twig' %}
 {% import 'admin/_partials/icons.html.twig' as icons %}
 
-{% set domain = site.domain|default('—') %}
+{% set domain = site.domain|default('—')|b200_idn %}
 {% set siteUrl = (site.https_enabled|default(false) ? 'https://' : 'http://') ~ domain %}
 {% set ownerIds = site.owner_ids|default([]) %}
 {% set owner = ownerIds is iterable ? (ownerIds[0]|default(null)) : null %}
@@ -70,8 +70,8 @@
     <section class="card detail-card">
       <div class="card__head"><h2 class="card__title">Основное</h2><span class="card__sub">домен, файлы и владелец</span></div>
       <div class="card__body">
-        <div class="kv-row"><span class="u-muted">Псевдонимы</span><span>{{ site.aliases|default([]) is not empty ? (site.aliases is iterable ? site.aliases|join(', ') : site.aliases) : '—' }}</span></div>
-        <div class="kv-row"><span class="u-muted">Основной хост</span><span>{{ site.canonical_host|default('—') }}</span></div>
+        <div class="kv-row"><span class="u-muted">Псевдонимы</span><span>{{ site.aliases|default([]) is not empty ? (site.aliases|b200_idn) : '—' }}</span></div>
+        <div class="kv-row"><span class="u-muted">Основной хост</span><span>{{ site.canonical_host|default('—')|b200_idn }}</span></div>
         <div class="kv-row"><span class="u-muted">Каталог сайта</span><code>{{ site.root|default('—') }}</code></div>
         <div class="kv-row"><span class="u-muted">Публичный каталог</span><code>{{ site.public_root|default('—') }}</code></div>
         <div class="kv-row"><span class="u-muted">Домашний каталог</span><code>{{ site.owner_home|default('—') }}</code></div>
