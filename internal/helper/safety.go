@@ -18,6 +18,7 @@ var (
 	reSiteSlug      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$`)
 	reLogin         = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}[a-z0-9_]$`)
 	reNginxManaged  = regexp.MustCompile(`^/etc/nginx/conf\.d/base200-[A-Za-z0-9_-]+\.conf$`)
+	reBasicAuthFile = regexp.MustCompile(`^/etc/nginx/\.base200-[a-z0-9][a-z0-9-]{0,30}[a-z0-9]\.htpasswd$`)
 	reSnapshotNginx = regexp.MustCompile(`^/var/lib/base200/snapshots/[0-9]+/base200-[0-9]+\.conf$`)
 	rePHPPool       = regexp.MustCompile(`^/etc/php/[0-9]+\.[0-9]+/fpm/pool\.d/base200-[A-Za-z0-9_-]+\.conf$`)
 	reCronManaged   = regexp.MustCompile(`^/etc/cron\.d/base200-[0-9]+$`)

@@ -277,3 +277,24 @@ func (s *Store) DeleteBackup(ctx context.Context, id int64) error {
 	_, err := s.DB.ExecContext(ctx, `DELETE FROM backups WHERE id = ?`, id)
 	return err
 }
+
+// ListPolicyBackups returns every archive of a policy without the UI limit.
+func (s *Store) ListPolicyBackups(ctx context.Context, policyID int64) ([]Backup, error) {
+	rows, err := s.DB.QueryContext(ctx,
+		`SELECT id, policy_id, kind, name, path, size_bytes, checksum, status, error, created_at, finished_at
+		 FROM backups WHERE policy_id = ? ORDER BY id DESC`, policyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Backup
+	for rows.Next() {
+		var b Backup
+		if err := rows.Scan(&b.ID, &b.PolicyID, &b.Kind, &b.Name, &b.Path, &b.SizeBytes,
+			&b.Checksum, &b.Status, &b.Error, &b.CreatedAt, &b.FinishedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}

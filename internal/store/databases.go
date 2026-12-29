@@ -280,6 +280,12 @@ func (s *Store) SetSiteDatabases(ctx context.Context, siteID int64, dbIDs []int6
 		if i == 0 {
 			primary = 1
 		}
+		// A database can serve only one site: attaching it here detaches it
+		// from the previous site instead of creating a second binding.
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM site_databases WHERE database_id = ? AND site_id <> ?`, dbID, siteID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO site_databases (site_id, database_id, is_primary) VALUES (?, ?, ?)`, siteID, dbID, primary); err != nil {
 			return err

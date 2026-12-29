@@ -100,3 +100,28 @@ func (s *Store) RevokeCertificate(ctx context.Context, id int64) error {
 	}
 	return requireAffected(res)
 }
+
+// ListSiteCertificates returns every certificate issued for one site.
+func (s *Store) ListSiteCertificates(ctx context.Context, siteID int64) ([]Certificate, error) {
+	rows, err := s.DB.QueryContext(ctx,
+		`SELECT id, site_id, domains, cert_path, key_path, expires_at, issuer, status, renewed_at, created_at
+		 FROM certificates WHERE site_id = ? ORDER BY id DESC`, siteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Certificate
+	for rows.Next() {
+		var c Certificate
+		var domains string
+		if err := rows.Scan(&c.ID, &c.SiteID, &domains, &c.CertPath, &c.KeyPath,
+			&c.ExpiresAt, &c.Issuer, &c.Status, &c.RenewedAt, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(domains), &c.Domains); err != nil {
+			c.Domains = []string{}
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

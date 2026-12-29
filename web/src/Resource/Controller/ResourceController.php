@@ -502,9 +502,10 @@ final class ResourceController extends AbstractPanelController
                     // not be reported as "creation failed". Keep the object
                     // and surface the binding problem separately.
                     try {
-                        $this->syncDatabaseSites((int) $created['id'], $values['site_ids'] ?? []);
+                        $siteId = (int) ($values['site_id'] ?? 0);
+                        $this->syncDatabaseSites((int) $created['id'], $siteId > 0 ? [$siteId] : []);
                     } catch (CoreApiException $e) {
-                        $this->addFlash('error', 'База создана, но привязка к сайтам не удалась: '.$e->getMessage());
+                        $this->addFlash('error', 'База создана, но привязка к сайту не удалась: '.$e->getMessage());
                     }
                 }
                 $redirect = $this->redirectToRoute('panel_resource_list', ['section' => $section] + $context);
@@ -554,6 +555,10 @@ final class ResourceController extends AbstractPanelController
             throw $this->createNotFoundException($loaded['error'] ?? 'Record not found');
         }
         $values = $this->normalizeValues($definition, $this->scalarRow($loaded['data']));
+        if ('databases' === $section) {
+            $boundSites = \is_array($loaded['data']['site_ids'] ?? null) ? array_values(array_map('intval', $loaded['data']['site_ids'])) : [];
+            $values['site_id'] = $boundSites[0] ?? '';
+        }
         // Breadcrumbs must show a human-readable title, not the route ID.
         $labelField = $definition['label'] ?? 'name';
         $itemLabel = (string) ($values[$labelField] ?? ($values['domain'] ?? ($values['username'] ?? ($values['name'] ?? $id))));
@@ -594,9 +599,13 @@ final class ResourceController extends AbstractPanelController
             // PATCH must contain only changed fields: re-sending an unchanged
             // database name would make the core call `ALTER DATABASE ... RENAME`
             // with the same name and fail.
-            $desiredSiteIds = $posted['site_ids'] ?? null;
+            $desiredSiteIds = null;
             if ('databases' === $section) {
-                unset($posted['site_ids']);
+                if (\array_key_exists('site_id', $posted)) {
+                    $siteId = (int) $posted['site_id'];
+                    $desiredSiteIds = $siteId > 0 ? [$siteId] : [];
+                }
+                unset($posted['site_id']);
             }
             $changed = [];
             foreach ($posted as $key => $value) {
@@ -1450,7 +1459,8 @@ final class ResourceController extends AbstractPanelController
     /**
      * Reconcile database → site bindings. The core has no "databases of this
      * database" endpoint, so all sites are checked and only differing ones
-     * are rewritten with PUT /sites/{id}/databases.
+     * are rewritten with PUT /sites/{id}/databases. The list holds at most one
+     * site: a database belongs to exactly one site.
      *
      * @param array<int, int> $desired
      */

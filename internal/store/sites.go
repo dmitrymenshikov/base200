@@ -286,11 +286,31 @@ func marshalSettings(settings map[string]string) (string, error) {
 	return string(data), nil
 }
 
-// DeleteSite removes a site row.
+// DeleteSite removes a site together with the rows that have no foreign key
+// cascade (cron jobs, certificates, usage history). Rows with REFERENCES
+// sites ON DELETE CASCADE follow the site row automatically.
 func (s *Store) DeleteSite(ctx context.Context, id int64) error {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM sites WHERE id = ?`, id)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return requireAffected(res)
+	defer tx.Rollback()
+	for _, stmt := range []string{
+		`DELETE FROM cron_jobs WHERE site_id = ?`,
+		`DELETE FROM certificates WHERE site_id = ?`,
+		`DELETE FROM site_usage_buckets WHERE site_id = ?`,
+		`DELETE FROM site_path_usage WHERE site_id = ?`,
+		`DELETE FROM sites WHERE id = ?`,
+	} {
+		res, err := tx.ExecContext(ctx, stmt, id)
+		if err != nil {
+			return err
+		}
+		if stmt == `DELETE FROM sites WHERE id = ?` {
+			if err := requireAffected(res); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }

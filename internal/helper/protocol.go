@@ -232,6 +232,7 @@ func ValidateRemovePath(p string, recursive bool) error {
 	}
 	switch {
 	case reNginxManaged.MatchString(clean),
+		reBasicAuthFile.MatchString(clean),
 		rePHPPool.MatchString(clean),
 		reLogrotateSite.MatchString(clean),
 		reCronManaged.MatchString(clean),

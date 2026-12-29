@@ -1269,6 +1269,17 @@ func (s *Server) execute(req Request) Response {
 				return Response{OK: false, Error: err.Error()}
 			}
 			args = []string{"revoke", "--cert-path", path, "--non-interactive"}
+		case "delete":
+			path := req.Params["cert_path"]
+			if err := ValidateCertPath(path); err != nil {
+				return Response{OK: false, Error: err.Error()}
+			}
+			rest := strings.TrimPrefix(filepath.Clean(path), "/etc/letsencrypt/live/")
+			name := strings.Split(rest, "/")[0]
+			if !regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$`).MatchString(name) {
+				return Response{OK: false, Error: "invalid certificate name"}
+			}
+			args = []string{"delete", "--cert-name", name, "--non-interactive"}
 		default:
 			return Response{OK: false, Error: "invalid certbot action"}
 		}

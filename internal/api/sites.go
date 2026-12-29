@@ -794,6 +794,12 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err, "site")
 		return
 	}
+	// Everything the site owns has to go with it: files, databases, logs,
+	// backups, certificates and scheduled jobs. Capture bindings before the
+	// row cascade removes the join table.
+	boundDBs, _ := s.store.SiteDatabaseIDs(r.Context(), id)
+	certs, _ := s.store.ListSiteCertificates(r.Context(), id)
+
 	// Workers are systemd units linked to the site; stop and remove them
 	// before the directory and database row disappear.
 	if s.helper != nil {
@@ -844,6 +850,55 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Basic Auth htpasswd belongs to the site as well.
+	_ = s.helper.RemovePath(s.basicAuthPath(site), false)
+
+	// Databases bound to the site are part of its data: drop them in the
+	// engine, then remove their rows (users and bindings cascade).
+	for _, dbID := range boundDBs {
+		db, err := s.store.GetDatabaseByID(r.Context(), dbID)
+		if err != nil {
+			continue
+		}
+		if db.Engine == "postgresql" || db.Engine == "mysql" {
+			if users, err := s.store.ListDBUsers(r.Context(), dbID); err == nil {
+				for _, u := range users {
+					if _, err := s.helper.Database("drop_user", db.Engine, "", u.Username, "", db.Name); err != nil {
+						writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+						return
+					}
+				}
+			}
+			if _, err := s.helper.Database("drop_db", db.Engine, db.Name, "", "", ""); err != nil {
+				writeError(w, http.StatusBadGateway, "helper_error", err.Error())
+				return
+			}
+		}
+		if err := s.store.DeleteDatabase(r.Context(), dbID); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	}
+	s.purgeSiteBackups(r.Context(), id, boundDBs)
+
+	// Revoke/delete the site's Let's Encrypt certificates and their files.
+	for _, cert := range certs {
+		if s.helper != nil && cert.CertPath != "" {
+			if _, err := s.helper.Certbot("delete", "", false, cert.CertPath); err != nil {
+				s.log.Warn("delete site certificate", "site", site.Name, "cert", cert.ID, "error", err)
+			}
+		}
+	}
+	// Remove cron jobs bound to the site and regenerate the managed crontabs.
+	for _, job := range s.listAllCron(r) {
+		if job.SiteID == id {
+			_ = s.store.DeleteCronJob(r.Context(), job.ID)
+		}
+	}
+	if err := s.regenerateCron(r); err != nil {
+		s.log.Warn("regenerate cron after site delete", "site", site.Name, "error", err)
+	}
+
 	if err := s.store.DeleteSite(r.Context(), id); err != nil {
 		s.writeStoreError(w, err, "site")
 		return
@@ -854,6 +909,76 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 	_ = s.helper.RemovePath(sites.SiteLogDir(site.Name), true)
 	s.audit(r, "site.delete", "site:"+site.Name, map[string]any{"id": id})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// purgeSiteBackups removes every archive whose policy references the deleted
+// site or one of its databases. Archive files go through the helper; policies
+// that still reference other sites/databases keep working with the rest.
+func (s *Server) purgeSiteBackups(ctx context.Context, siteID int64, dbIDs []int64) {
+	policies, err := s.store.ListBackupPolicies(ctx, 0)
+	if err != nil {
+		return
+	}
+	removedDBs := make(map[int64]bool, len(dbIDs))
+	for _, id := range dbIDs {
+		removedDBs[id] = true
+	}
+	for _, p := range policies {
+		touchesSite := false
+		for _, id := range p.SiteIDs {
+			if id == siteID {
+				touchesSite = true
+				break
+			}
+		}
+		touchesDB := false
+		for _, id := range p.DBIDs {
+			if removedDBs[id] {
+				touchesDB = true
+				break
+			}
+		}
+		if !touchesSite && !touchesDB {
+			continue
+		}
+		backups, err := s.store.ListPolicyBackups(ctx, p.ID)
+		if err == nil {
+			for _, b := range backups {
+				if b.Path != "" && s.helper != nil {
+					if err := s.helper.BackupDelete(b.Path); err != nil {
+						s.log.Warn("delete backup archive of removed site", "backup", b.ID, "error", err)
+					}
+				}
+				_ = s.store.DeleteBackup(ctx, b.ID)
+			}
+		}
+		remainingSites := make([]int64, 0, len(p.SiteIDs))
+		for _, id := range p.SiteIDs {
+			if id != siteID {
+				remainingSites = append(remainingSites, id)
+			}
+		}
+		remainingDBs := make([]int64, 0, len(p.DBIDs))
+		for _, id := range p.DBIDs {
+			if !removedDBs[id] {
+				remainingDBs = append(remainingDBs, id)
+			}
+		}
+		if len(remainingSites) == 0 && len(remainingDBs) == 0 {
+			_ = s.store.DeleteBackupPolicy(ctx, p.ID)
+			continue
+		}
+		_, _ = s.store.UpdateBackupPolicy(ctx, p.ID, p.OwnerID, p.Name,
+			remainingSites, remainingDBs, p.Schedule, p.Retention, p.CompressionLevel, p.Enabled)
+	}
+}
+
+func (s *Server) listAllCron(r *http.Request) []store.CronJob {
+	jobs, err := s.store.ListCronJobs(r.Context(), 0)
+	if err != nil {
+		return nil
+	}
+	return jobs
 }
 
 func (s *Server) writeStoreError(w http.ResponseWriter, err error, resource string) {
