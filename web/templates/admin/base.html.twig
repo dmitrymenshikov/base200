@@ -23,7 +23,6 @@
         <button class="btn btn--icon btn--ghost adm__burger" data-burger aria-expanded="false" aria-label="Меню">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
-        <div class="adm__crumb">{% block breadcrumb %}<span class="u-muted">Base200</span>{% endblock %}</div>
         <div class="adm__topbar-right">
           {% block topbar_right %}
             {% if app.user %}
@@ -85,6 +84,9 @@
         {% include 'admin/_partials/flashes.html.twig' %}
         {% block body %}{% endblock %}
       </main>
+      <footer class="adm__footer">
+        <nav class="adm__crumb" aria-label="Навигационная цепочка">{% block breadcrumb %}<span class="u-muted">Base200</span>{% endblock %}</nav>
+      </footer>
     </div>
   </div>
   <dialog class="confirm" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">

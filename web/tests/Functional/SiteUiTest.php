@@ -69,6 +69,14 @@ final class SiteUiTest extends WebTestCase
         self::assertSelectorExists('dialog#confirm-dialog');
     }
 
+    public function testBreadcrumbsLiveInThePageFooter(): void
+    {
+        $this->client->request('GET', '/');
+        self::assertResponseIsSuccessful();
+        self::assertSelectorExists('footer.adm__footer .adm__crumb');
+        self::assertSelectorNotExists('header.adm__topbar .adm__crumb');
+    }
+
     public function testSiteListLoadsDiskSizesLazily(): void
     {
         StubCoreApi::$calls = [];

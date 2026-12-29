@@ -3,7 +3,7 @@ package build
 
 // These variables are overridden with -ldflags "-X ...".
 var (
-	Version = "0.4.14"
+	Version = "0.4.15"
 	Commit  = "unknown"
 	Date    = "unknown"
 )
