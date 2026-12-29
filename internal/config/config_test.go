@@ -14,6 +14,9 @@ func TestDefault(t *testing.T) {
 	if c.PHPDefault != "8.4" {
 		t.Fatalf("php default = %q", c.PHPDefault)
 	}
+	if !c.UpdatesAuto {
+		t.Fatal("automatic updates must be enabled by default")
+	}
 	if c.HelperSocket != "/run/base200/helper.sock" {
 		t.Fatalf("helper socket = %q", c.HelperSocket)
 	}

@@ -1158,6 +1158,7 @@ config_defaults() {
   cat <<EOF
 panel_domain = ""
 updates_mirror = "${MIRROR}"
+updates_auto = true
 api_socket = "/run/base200/api.sock"
 helper_socket = "/run/base200/helper.sock"
 db_path = "/var/lib/base200/base200.db"

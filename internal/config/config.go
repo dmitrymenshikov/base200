@@ -48,7 +48,7 @@ func Default() Config {
 	return Config{
 		PanelDomain:   "",
 		UpdatesMirror: "https://release.base200.ru",
-		UpdatesAuto:   false,
+		UpdatesAuto:   true,
 		APISocket:     "/run/base200/api.sock",
 		HelperSocket:  "/run/base200/helper.sock",
 		DBPath:        "/var/lib/base200/base200.db",
