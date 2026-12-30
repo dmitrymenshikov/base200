@@ -2,6 +2,12 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версионирование — [SemVer](https://semver.org/lang/ru/). Версия в `VERSION` пишется без `v`, тег — с `v`.
 
+## [0.6.1] — 2026-12-30
+
+### Исправлено
+
+- Исправлен выбор всех сайтов и баз данных в форме политики резервного копирования: «Выбрать всё» теперь отмечает и снимает все доступные пункты, а не только первый.
+
 ## [0.6.0] — 2026-12-30
 
 ### Добавлено
@@ -201,6 +207,7 @@
 - Релиз: 6 бинарников (3 программы × amd64/arm64), веб-архивы, `SHA256SUMS` с подписью `SHA256SUMS.sig`, `base200 update` с проверкой подписи и откатом по `--version`.
 - Удаление: `base200 uninstall` убирает службы, бинарники, веб-панель, nginx/php-fpm, записи и файлы; `--keep-data` сохраняет данные.
 
+[0.6.1]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.6.1
 [0.6.0]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.6.0
 [0.5.2]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.5.2
 [0.5.1]: https://github.com/dmitrymenshikov/base200/releases/tag/v0.5.1

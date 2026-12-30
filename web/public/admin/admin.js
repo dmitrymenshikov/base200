@@ -655,11 +655,17 @@
         if (label) label.classList.toggle('is-disabled', toggle.disabled);
       }
       toggle.addEventListener('change', function () {
+        var target = toggle.checked;
+        var changed = [];
         active().forEach(function (box) {
-          box.checked = toggle.checked;
-          box.dispatchEvent(new Event('change', { bubbles: true }));
+          if (box.checked === target) return;
+          box.checked = target;
+          changed.push(box);
         });
         sync();
+        changed.forEach(function (box) {
+          box.dispatchEvent(new Event('change', { bubbles: true }));
+        });
       });
       boxes.forEach(function (box) { box.addEventListener('change', sync); });
       field.addEventListener('b200-selection-sync', sync);
