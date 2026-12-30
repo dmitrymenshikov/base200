@@ -723,8 +723,10 @@ final class ResourceController extends AbstractPanelController
                     $this->call('POST', '/api/v1/system/backups');
                     $this->addFlash('success', 'Снимок панели поставлен в очередь');
                 }
-            } elseif ('backups' === $section && 'run' === $action) {
-                $policyId = (string) $request->request->get('policy_id', $id);
+            } elseif (('policies' === $section || 'backups' === $section) && 'run' === $action) {
+                $policyId = 'policies' === $section
+                    ? $id
+                    : (string) $request->request->get('policy_id', $id);
                 $this->call('POST', '/api/v1/backups/run', ['policy_id' => $this->safeNumericId($policyId)]);
                 $this->addFlash('success', 'Бэкап поставлен в очередь');
             } elseif ('backups' === $section && 'restore' === $action) {

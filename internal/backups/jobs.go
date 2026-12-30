@@ -153,7 +153,11 @@ func RegisterJobs(jm *jobs.Manager, st *store.Store, h Helper, log *slog.Logger)
 		if err != nil {
 			return "", err
 		}
-		path, size, checksum, err := h.BackupCreate("sites", policy.Name, strings.Join(names, ","), strings.Join(dumps, ","), policy.CompressionLevel)
+		// Archive directory names are validated as ASCII by the helper; use the
+		// stable policy id instead of the human-readable (possibly Cyrillic)
+		// policy name.
+		archiveName := fmt.Sprintf("policy-%d", policy.ID)
+		path, size, checksum, err := h.BackupCreate("sites", archiveName, strings.Join(names, ","), strings.Join(dumps, ","), policy.CompressionLevel)
 		if err != nil {
 			_ = st.FinishBackup(ctx, backup.ID, 0, "", "failed", err.Error())
 			return "", err

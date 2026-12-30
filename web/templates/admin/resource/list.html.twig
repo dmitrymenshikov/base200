@@ -44,20 +44,10 @@
           </label>
         </form>
       {% endif %}
-      {% if section == 'backups' %}
-        {% if is_granted('ROLE_ADMIN') %}
-          <form method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 'panel', action: 'panel'}) }}" data-submit-state>
-            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-            <button class="btn btn--muted" type="submit" data-submit-button data-confirm="Функционал находится в экспериментальном режиме. Создать снимок панели сейчас?">Снимок панели</button>
-          </form>
-        {% endif %}
-        <form class="toolbar" method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 0, action: 'run'}) }}" data-submit-state>
+      {% if section == 'backups' and is_granted('ROLE_ADMIN') %}
+        <form method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 'panel', action: 'panel'}) }}" data-submit-state>
           <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-          <select class="select" name="policy_id" aria-label="Политика бэкапа">
-            <option value="">— выберите политику —</option>
-            {% for id, label in policyOptions|default({}) %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
-          </select>
-          <button class="btn" type="submit" data-submit-button data-confirm="Запустить бэкап по выбранной политике?">Запустить</button>
+          <button class="btn btn--muted" type="submit" data-submit-button data-confirm="Функционал находится в экспериментальном режиме. Создать снимок панели сейчас?">Снимок панели</button>
         </form>
       {% endif %}
       {% if section == 'ssl' %}
@@ -113,10 +103,17 @@
 
   {% set links = definition.actions|default({}) %}
   {% set hasParent = (definition.parent|default(null)) is null or current_item_id|default('') != '' %}
-  {% if links is not empty and hasParent %}
+  {% set accessible = panel_sections() %}
+  {% if section in ['backups', 'policies'] %}
+    <div class="tabs">
+      <a class="tab {{ section == 'backups' ? 'is-active' : '' }}" href="{{ path('panel_resource_list', {section: 'backups'}) }}">Бэкапы</a>
+      {% if accessible.policies is defined %}
+        <a class="tab {{ section == 'policies' ? 'is-active' : '' }}" href="{{ path('panel_resource_list', {section: 'policies'}) }}">Политики</a>
+      {% endif %}
+    </div>
+  {% elseif links is not empty and hasParent %}
     <div class="tabs">
       <a class="tab {{ section not in links ? 'is-active' : '' }}" href="{{ path('panel_resource_list', query|default({})|merge({section: section, offset: 0})) }}">Все</a>
-      {% set accessible = panel_sections() %}
       {% for target, label in links %}
         {% if accessible[target] is defined %}
         {% set link_params = {section: target} %}
@@ -308,6 +305,12 @@
                         <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
                         <button class="btn btn--sm btn--ghost" type="submit" data-submit-button
                                 data-confirm="{{ (toggle_on ? row_toggle.off : row_toggle.on) }} · {{ row_label }}?">{{ icons.action(toggle_on ? 'stop' : 'play') }}{{ toggle_on ? row_toggle.off : row_toggle.on }}</button>
+                      </form>
+                    {% endif %}
+                    {% if section == 'policies' and identifier != '' %}
+                      <form method="post" action="{{ path('panel_resource_action', {section: 'policies', id: identifier, action: 'run'}) }}" class="inline-form" data-submit-state>
+                        <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+                        <button class="btn btn--sm btn--primary" type="submit" data-submit-button data-confirm="Запустить резервное копирование по политике «{{ row_label }}»?">{{ icons.action('play') }}Запустить</button>
                       </form>
                     {% endif %}
                     {% if section == 'presets' %}
