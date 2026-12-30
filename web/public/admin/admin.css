@@ -266,6 +266,8 @@ html[data-theme="light"] .theme-icon--moon { display: block; }
 .btn--danger { color: var(--danger); border-color: var(--danger); background: var(--danger-bg); }
 .btn--danger:hover { background: var(--danger); color: var(--bg); }
 .btn--ghost { background: transparent; border-color: var(--line); color: var(--ink-2); }
+.btn--muted { opacity: .55; }
+.btn--muted:hover { opacity: .8; }
 .btn--sm { height: 30px; padding: 0 10px; gap: 6px; font-size: 12px; }
 .btn--pending, .btn:disabled {
   cursor: not-allowed;

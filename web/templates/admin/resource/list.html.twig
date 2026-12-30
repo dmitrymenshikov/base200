@@ -48,7 +48,7 @@
         {% if is_granted('ROLE_ADMIN') %}
           <form method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 'panel', action: 'panel'}) }}" data-submit-state>
             <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-            <button class="btn" type="submit" data-submit-button data-confirm="Создать снимок панели сейчас?">Снимок панели</button>
+            <button class="btn btn--muted" type="submit" data-submit-button data-confirm="Функционал находится в экспериментальном режиме. Создать снимок панели сейчас?">Снимок панели</button>
           </form>
           <form class="toolbar" method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 0, action: 'run'}) }}" data-submit-state>
             <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
