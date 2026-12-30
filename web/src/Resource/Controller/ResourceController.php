@@ -624,7 +624,7 @@ final class ResourceController extends AbstractPanelController
                 }
                 $current = $values[$key] ?? null;
                 if (\is_array($value)) {
-                    if ($value !== $current && [] !== $value) {
+                    if ($value !== $current) {
                         $changed[$key] = $value;
                     }
                 } elseif (('' !== $value || 'ssh_public_key' === $key
@@ -1125,12 +1125,16 @@ final class ResourceController extends AbstractPanelController
         $out = [];
         foreach ($definition['fields'] ?? [] as $field) {
             $name = (string) $field['name'];
+            // An unchecked multi-choice group sends no key at all. Treat that
+            // as an empty selection so edit forms can clear every checkbox.
+            if ('multi' === ($field['type'] ?? 'text')) {
+                $out[$name] = array_values(array_filter(array_map('intval', (array) $request->request->all($name))));
+                continue;
+            }
             if (!$request->request->has($name)) {
                 continue;
             }
-            $value = 'multi' === ($field['type'] ?? '')
-                ? $request->request->all($name) // InputBag::get() rejects arrays.
-                : $request->request->get($name);
+            $value = $request->request->get($name);
             // An empty optional number means "not specified" (the API applies
             // its own default), not a zero quota or zero priority.
             if ('number' === ($field['type'] ?? 'text') && '' === trim((string) $value)) {

@@ -225,7 +225,7 @@ Form language is restrained and consistent: pills (`999px`) for every action, ta
 - **Dev Notes:** amber-tinted note blocks with 13px radius, flame SVG icon, bold «Только для разработки» and plain factual text; duplicated in hero and install close by intent.
 
 ### Navigation
-- Desktop: sticky translucent light header (90% canvas, 12px backdrop blur), 68px row with 19px Arial Black wordmark, pill hover links, GitHub circle icon, mono version pill `0.6.2`, and ink install pill. Mobile ≤780px: 36px square menu button toggles a dropdown panel; Escape and outside click close it, focus returns to the toggle.
+- Desktop: sticky translucent light header (90% canvas, 12px backdrop blur), 68px row with 19px Arial Black wordmark, pill hover links, GitHub circle icon, mono version pill `0.6.3`, and ink install pill. Mobile ≤780px: 36px square menu button toggles a dropdown panel; Escape and outside click close it, focus returns to the toggle.
 
 ## Do's and Don'ts
 
@@ -242,7 +242,7 @@ Form language is restrained and consistent: pills (`999px`) for every action, ta
 - **Don't** put the lime accent on large decorative fills, headings or body copy.
 - **Don't** add decorative grid-line or gradient backgrounds; depth belongs only to interface windows.
 - **Don't** use glassmorphism, gradient text, hard offset shadows or fake physical textures.
-- **Don't** invent customers, prices, benchmarks or production claims; the 0.6.2 dev-only warning stays in the hero and install close.
+- **Don't** invent customers, prices, benchmarks or production claims; the 0.6.3 dev-only warning stays in the hero and install close.
 - **Don't** use Arial Black for headings or the system sans display voice; Onest carries the page.
 - **Don't** use emoji or unicode glyphs as icons; icon SVGs share 1.8–2.2 stroke with round caps.
 - **Don't** let the mobile panel preview clip its tab content; below 1040px the frame uses auto height with the sidebar hidden.
