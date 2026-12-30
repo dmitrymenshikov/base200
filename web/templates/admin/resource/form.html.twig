@@ -17,8 +17,9 @@
 
 {% block body %}
   {% if error is not null %}<div class="note note--danger" role="alert"><strong>Не удалось сохранить</strong><br>{{ error }}</div>{% endif %}
+  {% set hasHalf = definition.fields|filter(field => field.half|default(false))|length > 0 %}
   <div class="card card--narrow">
-    <form method="post" class="form" data-resource-form data-submit-state{% if itemId is not null and section in ['users', 'sites'] %} data-confirm-disable="Отключить «{{ itemLabel|default(itemId) }}»? Доступ будет закрыт сразу после сохранения."{% endif %}>
+    <form method="post" class="form{{ hasHalf ? ' form--columns' }}" data-resource-form data-submit-state{% if section == 'policies' %} data-policy-form data-admin-ids="{{ policyMeta.admin_ids|default([])|join(',') }}"{% endif %}{% if itemId is not null and section in ['users', 'sites'] %} data-confirm-disable="Отключить «{{ itemLabel|default(itemId) }}»? Доступ будет закрыт сразу после сохранения."{% endif %}>
       <input type="hidden" name="_token" value="{{ csrf_token('resource') }}">
       {% if site|default(null) is not null %}<input type="hidden" name="site" value="{{ site }}">{% endif %}
       {% if user|default(null) is not null %}<input type="hidden" name="user" value="{{ user }}">{% endif %}
@@ -29,9 +30,9 @@
         {% set value = values[name]|default('') %}
         {% set locked = itemId is not null and field.immutable|default(false) %}
         {% if not (itemId is not null and field.create_only|default(false)) %}
-        <div class="field"{% if name == 'eol_confirmed' %} data-eol-confirm hidden{% endif %}>
+        <div class="field{{ field.half|default(false) ? ' field--half' : '' }}"{% if name == 'eol_confirmed' %} data-eol-confirm hidden{% endif %}>
           {% if type != 'slug' %}
-            <label class="label" for="f-{{ name }}">{{ field.label }}</label>
+            <label class="label" for="f-{{ name }}{{ type == 'schedule' ? '-preset' : '' }}">{{ field.label }}</label>
           {% endif %}
 
           {% if locked %}
@@ -49,6 +50,11 @@
               {% elseif type == 'user' or type == 'site' or field.options|default({}) is empty %}
                 <option value="">— выберите —</option>
               {% endif %}
+              {% set optionValues = [] %}
+              {% for option_value in field.options|default({})|keys %}{% set optionValues = optionValues|merge([option_value ~ '']) %}{% endfor %}
+              {% if type == 'select' and (value ~ '') != '' and not ((value ~ '') in optionValues) %}
+                <option value="{{ value }}" selected>{{ value }} (текущее)</option>
+              {% endif %}
               {% for option_value, option_label in field.options|default({}) %}
                 {% set eol = field.option_eol[option_value]|default(false) %}
                 <option value="{{ option_value }}"{% if eol %} data-eol="1"{% endif %} {{ (value ~ '') == (option_value ~ '') ? 'selected' }}>{{ option_label }}{% if eol %} — EOL{% endif %}</option>
@@ -60,12 +66,44 @@
             {% set checked = value is iterable ? value : (value ? value|split(',') : []) %}
             {% set flat = [] %}
             {% for item_value in checked %}{% set flat = flat|merge([item_value ~ '']) %}{% endfor %}
+            {% if field.options|default({}) is not empty %}
+              <label class="check check-all"><input type="checkbox" data-check-all="{{ name }}"> <span>Выбрать всё</span></label>
+            {% endif %}
             <div class="check-grid">
               {% for option_value, option_label in field.options|default({}) %}
-                <label class="check"><input type="checkbox" name="{{ name }}[]" value="{{ option_value }}" {{ (option_value ~ '') in flat ? 'checked' }}> <span>{{ option_label }}</span></label>
+                {% set option_owner = '' %}
+                {% if section == 'policies' and name == 'site_ids' %}
+                  {% set option_owner = policyMeta.site_owners[option_value ~ '']|default('') %}
+                {% elseif section == 'policies' and name == 'db_ids' %}
+                  {% set option_owner = policyMeta.db_owners[option_value ~ '']|default('') %}
+                {% endif %}
+                <label class="check"><input type="checkbox" name="{{ name }}[]" value="{{ option_value }}"{% if section == 'policies' %} data-owner="{{ option_owner }}"{% endif %} {{ (option_value ~ '') in flat ? 'checked' }}> <span>{{ option_label }}</span></label>
               {% else %}
                 <div class="hint u-danger">Сначала создайте записи в соответствующем разделе</div>
               {% endfor %}
+            </div>
+
+          {% elseif type == 'schedule' %}
+            {% set schedulePresets = {'yearly': '0 4 1 1 *', 'monthly': '0 4 1 * *', 'weekly': '0 4 * * 1', 'daily': '0 4 * * *'} %}
+            {% set scheduleLabels = {'yearly': 'Ежегодно', 'monthly': 'Ежемесячно', 'weekly': 'Еженедельно', 'daily': 'Ежедневно', 'custom': 'Свое'} %}
+            {% set scheduleValue = (value ~ '') != '' ? value : '0 4 * * *' %}
+            {% set schedulePreset = 'custom' %}
+            {% for presetKey, presetExpr in schedulePresets %}
+              {% if presetExpr == (scheduleValue ~ '') %}{% set schedulePreset = presetKey %}{% endif %}
+            {% endfor %}
+            <div data-schedule>
+              <div class="schedule-control">
+                <select class="select" id="f-{{ name }}-preset" data-schedule-preset>
+                  {% for presetKey in ['yearly', 'monthly', 'weekly', 'daily', 'custom'] %}
+                    <option value="{{ presetKey }}" {{ schedulePreset == presetKey ? 'selected' }}>{{ scheduleLabels[presetKey] }}</option>
+                  {% endfor %}
+                </select>
+                <button class="btn btn--sm" type="button" data-schedule-edit {{ schedulePreset == 'custom' ? '' : 'hidden' }}>Настроить</button>
+              </div>
+              <input type="hidden" id="f-{{ name }}" name="{{ name }}" value="{{ scheduleValue }}" data-schedule-value>
+              <div class="hint schedule-summary" data-schedule-summary>
+                <span data-schedule-label>{{ scheduleLabels[schedulePreset] }}</span> · <code data-schedule-code>{{ scheduleValue }}</code>
+              </div>
             </div>
 
           {% elseif type == 'checkbox' %}
@@ -115,4 +153,59 @@
       </div>
     </form>
   </div>
+  {% if section == 'policies' %}
+    {% set monthNames = {1: 'Январь', 2: 'Февраль', 3: 'Март', 4: 'Апрель', 5: 'Май', 6: 'Июнь', 7: 'Июль', 8: 'Август', 9: 'Сентябрь', 10: 'Октябрь', 11: 'Ноябрь', 12: 'Декабрь'} %}
+    <dialog class="confirm confirm--form" id="schedule-dialog" aria-labelledby="schedule-dialog-title">
+      <div class="confirm__card">
+        <h2 class="confirm__title" id="schedule-dialog-title">Периодичность резервного копирования</h2>
+        <p class="confirm__message">Укажите минуту, час и дни запуска — выражение cron соберётся автоматически.</p>
+        <div class="schedule-grid">
+          <div class="field">
+            <label class="label" for="schedule-minute">Минута</label>
+            <select class="select" id="schedule-minute" data-schedule-minute>
+              {% for minute in 0..59 %}<option value="{{ minute }}">{{ minute }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="schedule-hour">Час</label>
+            <select class="select" id="schedule-hour" data-schedule-hour>
+              {% for hour in 0..23 %}<option value="{{ hour }}">{{ hour }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="schedule-dom">День месяца</label>
+            <select class="select" id="schedule-dom" data-schedule-dom>
+              <option value="*">Каждый день</option>
+              {% for day in 1..31 %}<option value="{{ day }}">{{ day }} число</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="schedule-month">Месяц</label>
+            <select class="select" id="schedule-month" data-schedule-month>
+              <option value="*">Каждый месяц</option>
+              {% for month in 1..12 %}<option value="{{ month }}">{{ monthNames[month] }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="schedule-dow">День недели</label>
+            <select class="select" id="schedule-dow" data-schedule-dow>
+              <option value="*">Любой день</option>
+              <option value="1">Понедельник</option>
+              <option value="2">Вторник</option>
+              <option value="3">Среда</option>
+              <option value="4">Четверг</option>
+              <option value="5">Пятница</option>
+              <option value="6">Суббота</option>
+              <option value="0">Воскресенье</option>
+            </select>
+          </div>
+        </div>
+        <div class="hint schedule-preview">Итоговое выражение: <code data-schedule-preview>0 4 * * *</code></div>
+        <div class="confirm__actions">
+          <button class="btn" type="button" data-schedule-cancel>Отмена</button>
+          <button class="btn btn--primary" type="button" data-schedule-apply>Применить</button>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}
 {% endblock %}

@@ -488,6 +488,11 @@ final class ResourceController extends AbstractPanelController
             $values['limit_databases'] = 1;
             $values['limit_sftp'] = 1;
         }
+        if ('policies' === $section) {
+            $values['schedule'] = '0 4 * * *';
+            $values['retention'] = 7;
+            $values['compression_level'] = 3;
+        }
         $error = null;
         if ('POST' === $request->getMethod()) {
             $values = $this->formValues($request, $definition);
@@ -527,6 +532,7 @@ final class ResourceController extends AbstractPanelController
             'values' => $values,
             'itemId' => null,
             'error' => $error,
+            'policyMeta' => 'policies' === $section ? $this->policyFormMeta() : [],
         ] + $context);
     }
 
@@ -651,6 +657,7 @@ final class ResourceController extends AbstractPanelController
             'itemId' => $id,
             'itemLabel' => $itemLabel,
             'error' => $error,
+            'policyMeta' => 'policies' === $section ? $this->policyFormMeta() : [],
         ] + $context);
     }
 
@@ -1511,8 +1518,53 @@ final class ResourceController extends AbstractPanelController
             // a stale value left in the hidden field by an earlier attempt.
             $values['name'] = $this->slug(DomainName::toAscii((string) $values['domain']));
         }
+        if ('policies' === $section && !$this->isGranted('ROLE_ADMIN')) {
+            // Clients always own their backup policies; the owner field is
+            // hidden from them and must never come from the POST body.
+            $values['owner_id'] = $this->operator()?->coreId ?? 0;
+        }
 
         return $values;
+    }
+
+    /**
+     * Ownership metadata for the backup policy form: sites and databases are
+     * listed for everyone for admins, and the browser disables entries that
+     * do not belong to the selected owner. Admin-owned policies may target
+     * data of any user, so administrator ids are passed separately.
+     *
+     * @return array{site_owners: array<string, string>, db_owners: array<string, string>, admin_ids: list<string>}
+     */
+    private function policyFormMeta(): array
+    {
+        $meta = ['site_owners' => [], 'db_owners' => [], 'admin_ids' => []];
+        if (!$this->isGranted('ROLE_ADMIN')) {
+            return $meta;
+        }
+        $sites = $this->safeCall('GET', '/api/v1/sites');
+        foreach ($sites['ok'] && \is_array($sites['data']) ? $sites['data'] : [] as $site) {
+            if (!\is_array($site) || !isset($site['id'])) {
+                continue;
+            }
+            $owners = $site['owner_ids'] ?? [];
+            $owners = \is_array($owners) ? $owners : [$owners];
+            $meta['site_owners'][(string) $site['id']] = (string) ((int) ($owners[0] ?? 0));
+        }
+        $databases = $this->safeCall('GET', '/api/v1/databases');
+        foreach ($databases['ok'] && \is_array($databases['data']) ? $databases['data'] : [] as $db) {
+            if (!\is_array($db) || !isset($db['id'])) {
+                continue;
+            }
+            $meta['db_owners'][(string) $db['id']] = (string) ((int) ($db['owner_id'] ?? 0));
+        }
+        $users = $this->safeCall('GET', '/api/v1/users');
+        foreach ($users['ok'] && \is_array($users['data']) ? $users['data'] : [] as $user) {
+            if (\is_array($user) && 'admin' === ($user['role'] ?? '') && isset($user['id'])) {
+                $meta['admin_ids'][] = (string) $user['id'];
+            }
+        }
+
+        return $meta;
     }
 
     /** Converts stored comma strings back into arrays for multi selects. */

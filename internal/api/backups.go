@@ -33,10 +33,46 @@ func (s *Server) listBackupPolicies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-func (s *Server) createBackupPolicy(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
-		return
+// validateBackupPolicyTargets enforces the non-empty target rule and keeps
+// client-owned policies within the owner's sites and databases. A policy
+// owned by an administrator may span sites and databases of any user.
+func (s *Server) validateBackupPolicyTargets(r *http.Request, owner *store.User, siteIDs, dbIDs []int64) error {
+	if len(siteIDs) == 0 && len(dbIDs) == 0 {
+		return fmt.Errorf("at least one site or database is required")
 	}
+	unrestricted := owner.Role == "admin"
+	var ownedSites map[int64]bool
+	if !unrestricted {
+		ids, err := s.store.UserSiteIDs(r.Context(), owner.ID)
+		if err != nil {
+			return err
+		}
+		ownedSites = make(map[int64]bool, len(ids))
+		for _, id := range ids {
+			ownedSites[id] = true
+		}
+	}
+	for _, id := range siteIDs {
+		if _, err := s.store.GetSiteByID(r.Context(), id); err != nil {
+			return fmt.Errorf("unknown site id %d", id)
+		}
+		if !unrestricted && !ownedSites[id] {
+			return fmt.Errorf("site %d does not belong to the policy owner", id)
+		}
+	}
+	for _, id := range dbIDs {
+		db, err := s.store.GetDatabaseByID(r.Context(), id)
+		if err != nil {
+			return fmt.Errorf("unknown database id %d", id)
+		}
+		if !unrestricted && db.OwnerID != owner.ID {
+			return fmt.Errorf("database %d does not belong to the policy owner", id)
+		}
+	}
+	return nil
+}
+
+func (s *Server) createBackupPolicy(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		OwnerID          int64   `json:"owner_id"`
 		Name             string  `json:"name"`
@@ -50,6 +86,16 @@ func (s *Server) createBackupPolicy(w http.ResponseWriter, r *http.Request) {
 	if err := jsonDecode(w, r, &req); err != nil {
 		return
 	}
+	if !isAdmin(r) {
+		p := principalFrom(r)
+		if p == nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+			return
+		}
+		// Clients always create policies for themselves; owner_id is never
+		// taken from the request body.
+		req.OwnerID = p.UserID
+	}
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" || !validCronSchedule(req.Schedule) {
 		writeError(w, http.StatusBadRequest, "bad_request", "name and a 5-field schedule are required")
@@ -61,15 +107,18 @@ func (s *Server) createBackupPolicy(w http.ResponseWriter, r *http.Request) {
 	if req.CompressionLevel < 1 || req.CompressionLevel > 9 {
 		req.CompressionLevel = 3
 	}
-	if _, err := s.store.GetUserByID(r.Context(), req.OwnerID); err != nil {
-		s.writeStoreError(w, err, "user")
+	if req.OwnerID <= 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "owner_id is required")
 		return
 	}
-	for _, id := range req.SiteIDs {
-		if _, err := s.store.GetSiteByID(r.Context(), id); err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", "unknown site id "+strconv.FormatInt(id, 10))
-			return
-		}
+	owner, err := s.store.GetUserByID(r.Context(), req.OwnerID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "unknown owner id "+strconv.FormatInt(req.OwnerID, 10))
+		return
+	}
+	if err := s.validateBackupPolicyTargets(r, owner, req.SiteIDs, req.DBIDs); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
 	}
 	enabled := true
 	if req.Enabled != nil {
@@ -86,13 +135,26 @@ func (s *Server) createBackupPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteBackupPolicy(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
-		return
-	}
 	id, ok := parseID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid policy id")
 		return
+	}
+	p, err := s.store.GetBackupPolicy(r.Context(), id)
+	if err != nil {
+		s.writeStoreError(w, err, "backup policy")
+		return
+	}
+	if !isAdmin(r) {
+		principal := principalFrom(r)
+		if principal == nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+			return
+		}
+		if p.OwnerID != principal.UserID {
+			writeError(w, http.StatusNotFound, "not_found", "backup policy not found")
+			return
+		}
 	}
 	if err := s.store.DeleteBackupPolicy(r.Context(), id); err != nil {
 		s.writeStoreError(w, err, "backup policy")
@@ -124,9 +186,6 @@ func (s *Server) getBackupPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateBackupPolicy(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
-		return
-	}
 	id, ok := parseID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid policy id")
@@ -136,6 +195,17 @@ func (s *Server) updateBackupPolicy(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.writeStoreError(w, err, "backup policy")
 		return
+	}
+	if !isAdmin(r) {
+		principal := principalFrom(r)
+		if principal == nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+			return
+		}
+		if current.OwnerID != principal.UserID {
+			writeError(w, http.StatusNotFound, "not_found", "backup policy not found")
+			return
+		}
 	}
 	var req struct {
 		OwnerID          *int64   `json:"owner_id"`
@@ -149,6 +219,10 @@ func (s *Server) updateBackupPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := jsonDecode(w, r, &req); err != nil {
 		return
+	}
+	if !isAdmin(r) {
+		// Clients cannot transfer a policy to another owner.
+		req.OwnerID = nil
 	}
 	if req.OwnerID != nil {
 		current.OwnerID = *req.OwnerID
@@ -184,15 +258,18 @@ func (s *Server) updateBackupPolicy(w http.ResponseWriter, r *http.Request) {
 	if current.CompressionLevel < 1 || current.CompressionLevel > 9 {
 		current.CompressionLevel = 3
 	}
-	if _, err := s.store.GetUserByID(r.Context(), current.OwnerID); err != nil {
-		s.writeStoreError(w, err, "user")
+	if current.OwnerID <= 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "owner_id is required")
 		return
 	}
-	for _, siteID := range current.SiteIDs {
-		if _, err := s.store.GetSiteByID(r.Context(), siteID); err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", "unknown site id "+strconv.FormatInt(siteID, 10))
-			return
-		}
+	owner, err := s.store.GetUserByID(r.Context(), current.OwnerID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "unknown owner id "+strconv.FormatInt(current.OwnerID, 10))
+		return
+	}
+	if err := s.validateBackupPolicyTargets(r, owner, current.SiteIDs, current.DBIDs); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
 	}
 	p, err := s.store.UpdateBackupPolicy(r.Context(), id, current.OwnerID, current.Name,
 		current.SiteIDs, current.DBIDs, current.Schedule, current.Retention, current.CompressionLevel, current.Enabled)
@@ -324,18 +401,27 @@ func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) runBackup(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
-		return
-	}
 	var req struct {
 		PolicyID int64 `json:"policy_id"`
 	}
 	if err := jsonDecode(w, r, &req); err != nil {
 		return
 	}
-	if _, err := s.store.GetBackupPolicy(r.Context(), req.PolicyID); err != nil {
+	policy, err := s.store.GetBackupPolicy(r.Context(), req.PolicyID)
+	if err != nil {
 		s.writeStoreError(w, err, "backup policy")
 		return
+	}
+	if !isAdmin(r) {
+		principal := principalFrom(r)
+		if principal == nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+			return
+		}
+		if policy.OwnerID != principal.UserID {
+			writeError(w, http.StatusNotFound, "not_found", "backup policy not found")
+			return
+		}
 	}
 	payload, _ := json.Marshal(map[string]int64{"policy_id": req.PolicyID})
 	job, err := s.store.CreateJob(r.Context(), "backup.run", string(payload), actor(r))

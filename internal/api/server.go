@@ -63,7 +63,7 @@ type Helper interface {
 	Fail2banBanned() (string, error)
 	UFW(action string, port int) (string, error)
 	BackupCreate(kind, name, sites, dumps string, compressionLevel int) (string, int64, string, error)
-	BackupRestore(kind, path string) error
+	BackupRestore(kind, path string) ([]string, error)
 	BackupDelete(path string) error
 
 	MailInstall(mailname string) (string, error)

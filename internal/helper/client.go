@@ -270,12 +270,20 @@ func (c *Client) BackupCreate(kind, name, sites, dumps string, compressionLevel 
 	return resp.Data["path"], size, resp.Data["checksum"], nil
 }
 
-// BackupRestore extracts an archive into /var/www or /.
-func (c *Client) BackupRestore(kind, path string) error {
-	_, err := c.CallLong(OpBackupRestore, map[string]string{
+// BackupRestore extracts site files into /var/www and returns the paths of
+// any SQL dumps that were placed into the backup directory for the core to
+// apply to their databases.
+func (c *Client) BackupRestore(kind, path string) ([]string, error) {
+	resp, err := c.CallLong(OpBackupRestore, map[string]string{
 		"kind": kind, "path": path,
 	}, 10*time.Minute)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	if resp.Data["dumps"] == "" {
+		return nil, nil
+	}
+	return strings.Split(resp.Data["dumps"], ","), nil
 }
 
 // BackupDelete removes an archive file during rotation.

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,11 +20,14 @@ import (
 // Helper is the privileged subset needed for archives.
 type Helper interface {
 	BackupCreate(kind, name, sites, dumps string, compressionLevel int) (string, int64, string, error)
-	BackupRestore(kind, path string) error
+	BackupRestore(kind, path string) ([]string, error)
 	BackupDelete(path string) error
 	RemovePath(path string, recursive bool) error
 	DatabaseDump(database, engine, path string) (string, error)
+	DatabaseRestore(database, engine, path string) error
 }
+
+var dbDumpNameRe = regexp.MustCompile(`^db-([A-Za-z0-9_]{1,63})-[0-9]+\.sql$`)
 
 type runPayload struct {
 	PolicyID int64 `json:"policy_id"`
@@ -184,11 +188,38 @@ func RegisterJobs(jm *jobs.Manager, st *store.Store, h Helper, log *slog.Logger)
 				log.Warn("pre-restore snapshot failed", "error", err)
 			}
 		}
-		if err := h.BackupRestore("sites", backup.Path); err != nil {
+		dumps, err := h.BackupRestore("sites", backup.Path)
+		if err != nil {
 			return "", err
 		}
-		log.Info("backup restored", "id", backup.ID)
-		return backup.Path, nil
+		restoredDBs := make([]string, 0, len(dumps))
+		for _, dump := range dumps {
+			base := filepath.Base(dump)
+			m := dbDumpNameRe.FindStringSubmatch(base)
+			if m == nil {
+				_ = h.RemovePath(dump, false)
+				log.Warn("backup restore: skipping unknown dump file", "file", base)
+				continue
+			}
+			db, err := st.GetDatabaseByName(ctx, m[1])
+			if err != nil {
+				_ = h.RemovePath(dump, false)
+				log.Warn("backup restore: database not found", "name", m[1], "error", err)
+				continue
+			}
+			if err := h.DatabaseRestore(db.Name, db.Engine, dump); err != nil {
+				_ = h.RemovePath(dump, false)
+				return "", fmt.Errorf("restore database %s: %w", db.Name, err)
+			}
+			_ = h.RemovePath(dump, false)
+			restoredDBs = append(restoredDBs, db.Name)
+		}
+		log.Info("backup restored", "id", backup.ID, "databases", len(restoredDBs))
+		result := backup.Path
+		if len(restoredDBs) > 0 {
+			result += " | restored databases: " + strings.Join(restoredDBs, ",")
+		}
+		return result, nil
 	})
 
 	jm.Register("panel.backup", func(ctx context.Context, _ string) (string, error) {

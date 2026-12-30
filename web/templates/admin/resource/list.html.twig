@@ -50,15 +50,15 @@
             <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
             <button class="btn btn--muted" type="submit" data-submit-button data-confirm="Функционал находится в экспериментальном режиме. Создать снимок панели сейчас?">Снимок панели</button>
           </form>
-          <form class="toolbar" method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 0, action: 'run'}) }}" data-submit-state>
-            <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-            <select class="select" name="policy_id" aria-label="Политика бэкапа">
-              <option value="">— выберите политику —</option>
-              {% for id, label in policyOptions|default({}) %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
-            </select>
-            <button class="btn" type="submit" data-submit-button data-confirm="Запустить бэкап по выбранной политике?">Запустить</button>
-          </form>
         {% endif %}
+        <form class="toolbar" method="post" action="{{ path('panel_resource_action', {section: 'backups', id: 0, action: 'run'}) }}" data-submit-state>
+          <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
+          <select class="select" name="policy_id" aria-label="Политика бэкапа">
+            <option value="">— выберите политику —</option>
+            {% for id, label in policyOptions|default({}) %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+          </select>
+          <button class="btn" type="submit" data-submit-button data-confirm="Запустить бэкап по выбранной политике?">Запустить</button>
+        </form>
       {% endif %}
       {% if section == 'ssl' %}
         <button class="btn btn--primary" type="button" data-ssl-issue-open>Выпустить SSL</button>
@@ -249,6 +249,8 @@
                         {{ value|default('') != '' ? value : 'все сайты' }}
                       {%- elseif section == 'databases' and key == 'owner_id' -%}
                         {% if row.owner_id|default(0) == 0 %}Общая{% elseif row.owner_id|default(0) == app.user.coreId %}Вы{% else %}{{ userOptions[row.owner_id]|default('ID ' ~ row.owner_id) }}{% endif %}
+                      {%- elseif section == 'policies' and key == 'owner_id' -%}
+                        {% if row.owner_id|default(0) == app.user.coreId %}Вы{% else %}{{ userOptions[row.owner_id]|default('ID ' ~ row.owner_id) }}{% endif %}
                       {%- elseif value is same as(true) -%}<span class="bd bd--ok">да</span>
                       {%- elseif value is same as(false) -%}<span class="bd bd--dn">нет</span>
                       {%- elseif value is iterable -%}{{ value|join(', ') }}

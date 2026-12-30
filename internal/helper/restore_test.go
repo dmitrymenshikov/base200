@@ -9,7 +9,7 @@ import (
 
 func TestRestoreRejectsPanelKind(t *testing.T) {
 	s := &Server{}
-	if err := s.restoreSiteBackup("panel", "/var/lib/base200/backups/x/1/data.tar.gz"); err == nil {
+	if _, err := s.restoreSiteBackup("panel", "/var/lib/base200/backups/x/1/data.tar.gz"); err == nil {
 		t.Fatal("panel restore must be rejected over the helper socket")
 	}
 	if err := ValidateBackupPath("/var/lib/base200/backups/x/1/data.tar.gz"); err != nil {

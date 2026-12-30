@@ -1548,10 +1548,14 @@ func (s *Server) execute(req Request) Response {
 		}}
 	case OpBackupRestore:
 		path := req.Params["path"]
-		if err := s.restoreSiteBackup(req.Params["kind"], path); err != nil {
+		dumps, err := s.restoreSiteBackup(req.Params["kind"], path)
+		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
-		return Response{OK: true, Data: map[string]string{"restored_to": "/var/www"}}
+		return Response{OK: true, Data: map[string]string{
+			"restored_to": "/var/www",
+			"dumps":       strings.Join(dumps, ","),
+		}}
 	case OpBackupDelete:
 		path := req.Params["path"]
 		if err := ValidateBackupPath(path); err != nil {

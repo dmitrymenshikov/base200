@@ -11,6 +11,9 @@
     initSlug();
     initDefaultAliases();
     initGeneratedPasswords();
+    initSelectAll();
+    initPolicyForm();
+    initSchedulePicker();
     initAutoSubmit();
     initSiteSizes();
     initJobPolling();
@@ -628,6 +631,214 @@
         })
         .catch(function () { /* keep the placeholder */ });
     });
+  }
+
+  // "Select all" toggles every enabled checkbox in its multi-choice field and
+  // tracks the partial state as individual rows are changed.
+  function initSelectAll() {
+    document.querySelectorAll('[data-check-all]').forEach(function (toggle) {
+      var name = toggle.getAttribute('data-check-all');
+      var field = toggle.closest('.field');
+      if (!field || !name) return;
+      var boxes = Array.prototype.slice.call(field.querySelectorAll('input[type="checkbox"][name="' + name + '[]"]'));
+      if (!boxes.length) return;
+      function active() {
+        return boxes.filter(function (box) { return !box.disabled; });
+      }
+      function sync() {
+        var enabled = active();
+        var checked = enabled.filter(function (box) { return box.checked; }).length;
+        toggle.disabled = enabled.length === 0;
+        toggle.checked = enabled.length > 0 && checked === enabled.length;
+        toggle.indeterminate = checked > 0 && checked < enabled.length;
+        var label = toggle.closest('.check');
+        if (label) label.classList.toggle('is-disabled', toggle.disabled);
+      }
+      toggle.addEventListener('change', function () {
+        active().forEach(function (box) {
+          box.checked = toggle.checked;
+          box.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        sync();
+      });
+      boxes.forEach(function (box) { box.addEventListener('change', sync); });
+      field.addEventListener('b200-selection-sync', sync);
+      sync();
+    });
+  }
+
+  // Backup policy form: for an admin the site/database choices are locked
+  // until an owner is chosen, then only that owner's records stay enabled
+  // (admin-owned policies may span all users). Save stays disabled until the
+  // name, owner and at least one target are present.
+  function initPolicyForm() {
+    var form = document.querySelector('[data-policy-form]');
+    if (!form) return;
+    var ownerSelect = form.querySelector('#f-owner_id');
+    var nameInput = form.querySelector('#f-name');
+    var submit = form.querySelector('[data-submit-button]');
+    var adminIds = (form.getAttribute('data-admin-ids') || '').split(',').filter(function (id) { return id !== ''; });
+    var siteBoxes = Array.prototype.slice.call(form.querySelectorAll('input[name="site_ids[]"]'));
+    var dbBoxes = Array.prototype.slice.call(form.querySelectorAll('input[name="db_ids[]"]'));
+    var allBoxes = siteBoxes.concat(dbBoxes);
+    var targetFields = [];
+    allBoxes.forEach(function (box) {
+      var field = box.closest('.field');
+      if (field && targetFields.indexOf(field) === -1) targetFields.push(field);
+    });
+
+    function updateSubmit() {
+      var valid = !!nameInput && nameInput.value.trim() !== '';
+      if (ownerSelect) valid = valid && ownerSelect.value !== '';
+      var hasTarget = allBoxes.some(function (box) { return !box.disabled && box.checked; });
+      valid = valid && hasTarget;
+      if (submit) submit.disabled = !valid;
+    }
+
+    function applyOwner() {
+      var owner = ownerSelect ? ownerSelect.value : '';
+      var unrestricted = !ownerSelect || adminIds.indexOf(owner) !== -1;
+      allBoxes.forEach(function (box) {
+        var allowed = unrestricted || (owner !== '' && box.getAttribute('data-owner') === owner);
+        box.disabled = !allowed;
+        if (!allowed) box.checked = false;
+        var label = box.closest('.check');
+        if (label) label.classList.toggle('is-disabled', !allowed);
+      });
+      targetFields.forEach(function (field) {
+        field.dispatchEvent(new Event('b200-selection-sync'));
+      });
+      updateSubmit();
+    }
+
+    if (ownerSelect) ownerSelect.addEventListener('change', applyOwner);
+    if (nameInput) {
+      nameInput.addEventListener('input', updateSubmit);
+      nameInput.addEventListener('change', updateSubmit);
+    }
+    allBoxes.forEach(function (box) { box.addEventListener('change', updateSubmit); });
+    form.addEventListener('change', updateSubmit);
+    applyOwner();
+  }
+
+  // Backup schedule: preset dropdown writes the hidden cron value, "Свое"
+  // opens a dialog with minute/hour/day/month/weekday selects.
+  function initSchedulePicker() {
+    var picker = document.querySelector('[data-schedule]');
+    var dialog = document.getElementById('schedule-dialog');
+    if (!picker || !dialog) return;
+    var select = picker.querySelector('[data-schedule-preset]');
+    var valueInput = picker.querySelector('[data-schedule-value]');
+    var labelNode = picker.querySelector('[data-schedule-label]');
+    var codeNode = picker.querySelector('[data-schedule-code]');
+    var editButton = picker.querySelector('[data-schedule-edit]');
+    var minute = dialog.querySelector('[data-schedule-minute]');
+    var hour = dialog.querySelector('[data-schedule-hour]');
+    var dom = dialog.querySelector('[data-schedule-dom]');
+    var month = dialog.querySelector('[data-schedule-month]');
+    var dow = dialog.querySelector('[data-schedule-dow]');
+    var preview = dialog.querySelector('[data-schedule-preview]');
+    var apply = dialog.querySelector('[data-schedule-apply]');
+    var cancel = dialog.querySelector('[data-schedule-cancel]');
+    if (!select || !valueInput || !minute || !hour || !dom || !month || !dow || !apply || !cancel) return;
+    var presets = {
+      yearly: '0 4 1 1 *',
+      monthly: '0 4 1 * *',
+      weekly: '0 4 * * 1',
+      daily: '0 4 * * *'
+    };
+    var labels = {
+      yearly: 'Ежегодно',
+      monthly: 'Ежемесячно',
+      weekly: 'Еженедельно',
+      daily: 'Ежедневно',
+      custom: 'Свое'
+    };
+    var lastPreset = select.value === 'custom' ? 'custom' : select.value;
+
+    function setSelect(node, value, fallback) {
+      var next = String(value);
+      var found = false;
+      for (var i = 0; i < node.options.length; i++) {
+        if (node.options[i].value === next) { found = true; break; }
+      }
+      node.value = found ? next : fallback;
+    }
+    function expression() {
+      return [minute.value, hour.value, dom.value, month.value, dow.value].join(' ');
+    }
+    function updatePreview() {
+      if (preview) preview.textContent = expression();
+    }
+    function fill(value) {
+      var parts = String(value || '').trim().split(/\s+/);
+      if (parts.length !== 5) parts = ['0', '4', '*', '*', '*'];
+      setSelect(minute, parts[0], '0');
+      setSelect(hour, parts[1], '4');
+      setSelect(dom, parts[2], '*');
+      setSelect(month, parts[3], '*');
+      setSelect(dow, parts[4], '*');
+      updatePreview();
+    }
+    function syncEditButton() {
+      if (editButton) editButton.hidden = select.value !== 'custom';
+    }
+    function openDialog() {
+      fill(valueInput.value);
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+      minute.focus();
+    }
+    function closeDialog() {
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    }
+    function applyValue() {
+      valueInput.value = expression();
+      if (codeNode) codeNode.textContent = valueInput.value;
+      if (labelNode) labelNode.textContent = labels.custom;
+    }
+    function revertSelection() {
+      if (lastPreset !== 'custom') select.value = lastPreset;
+      syncEditButton();
+    }
+
+    select.addEventListener('change', function () {
+      if (select.value !== 'custom') {
+        lastPreset = select.value;
+        valueInput.value = presets[select.value] || presets.daily;
+        if (codeNode) codeNode.textContent = valueInput.value;
+        if (labelNode) labelNode.textContent = labels[select.value] || select.value;
+        syncEditButton();
+        return;
+      }
+      syncEditButton();
+      openDialog();
+    });
+    if (editButton) editButton.addEventListener('click', openDialog);
+    [minute, hour, dom, month, dow].forEach(function (node) {
+      node.addEventListener('change', updatePreview);
+    });
+    apply.addEventListener('click', function () {
+      lastPreset = 'custom';
+      applyValue();
+      syncEditButton();
+      closeDialog();
+    });
+    cancel.addEventListener('click', function () {
+      revertSelection();
+      closeDialog();
+    });
+    dialog.addEventListener('cancel', function () {
+      revertSelection();
+    });
+    dialog.addEventListener('click', function (event) {
+      if (event.target === dialog) {
+        revertSelection();
+        closeDialog();
+      }
+    });
+    syncEditButton();
   }
 
   // Parent selectors submit on change, including the empty option that

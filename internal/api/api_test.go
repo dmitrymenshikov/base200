@@ -165,7 +165,7 @@ func (f *fakeHelper) BackupCreate(kind, name, sites, dumps string, _ int) (strin
 	f.files[path] = []byte("archive")
 	return path, 7, "checksum", f.err
 }
-func (f *fakeHelper) BackupRestore(string, string) error { return f.err }
+func (f *fakeHelper) BackupRestore(string, string) ([]string, error) { return nil, f.err }
 func (f *fakeHelper) BackupDelete(path string) error {
 	delete(f.files, path)
 	return f.err
@@ -1413,8 +1413,13 @@ func TestWebFeaturesAndSecurityAPI(t *testing.T) {
 
 func TestBackupsAPI(t *testing.T) {
 	env := newTestEnv(t, ModeLocal)
+	db, err := env.store.CreateDatabase(context.Background(), "daily_db", "mysql", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, data := env.request(t, http.MethodPost, "/api/v1/backups/policies", "", map[string]any{
-		"owner_id": 1, "name": "daily", "site_ids": []int64{}, "schedule": "0 3 * * *",
+		"owner_id": 1, "name": "daily", "site_ids": []int64{}, "db_ids": []int64{db.ID},
+		"schedule": "0 3 * * *",
 	})
 	if code != http.StatusCreated {
 		t.Fatalf("policy = %d: %s", code, data)
@@ -1451,6 +1456,164 @@ func TestBackupsAPI(t *testing.T) {
 	}
 	if _, ok := env.helper.files[path]; ok {
 		t.Fatal("archive file still present after delete")
+	}
+}
+
+func TestBackupPolicyClientOwnership(t *testing.T) {
+	env := newTestEnv(t, ModeRemote)
+	ctx := context.Background()
+	admin := env.login(t, "admin", "admin-password")
+	adminUser, err := env.store.GetUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mkClient := func(name string) (*store.User, *store.Site, *store.Database) {
+		user, err := env.store.CreateUser(ctx, name, "", mustHash(t, name+"-password-123"), "user")
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		code, data := env.request(t, http.MethodPost, "/api/v1/sites", admin, map[string]any{
+			"name": name + "site", "domain": name + ".local", "preset_key": "symfony7",
+			"owner_ids": []int64{user.ID},
+		})
+		if code != http.StatusCreated {
+			t.Fatalf("site for %s = %d: %s", name, code, data)
+		}
+		var site store.Site
+		if err := json.Unmarshal(data, &site); err != nil {
+			t.Fatal(err)
+		}
+		db, err := env.store.CreateDatabase(ctx, name+"_db", "mysql", user.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return user, &site, db
+	}
+	alice, aliceSite, aliceDB := mkClient("alice")
+	bob, bobSite, bobDB := mkClient("bob")
+	aliceToken := env.login(t, "alice", "alice-password-123")
+	bobToken := env.login(t, "bob", "bob-password-123")
+
+	// A client can create a policy for their own data even if the body tries
+	// to assign another owner; owner_id is forced to the authenticated user.
+	code, data := env.request(t, http.MethodPost, "/api/v1/backups/policies", aliceToken, map[string]any{
+		"owner_id": bob.ID, "name": "alice-nightly",
+		"site_ids": []int64{aliceSite.ID}, "db_ids": []int64{aliceDB.ID},
+		"schedule": "0 3 * * *", "retention": 5, "compression_level": 4,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("alice create policy = %d: %s", code, data)
+	}
+	var alicePolicy store.BackupPolicy
+	if err := json.Unmarshal(data, &alicePolicy); err != nil {
+		t.Fatal(err)
+	}
+	if alicePolicy.OwnerID != alice.ID {
+		t.Fatalf("owner_id = %d, want %d", alicePolicy.OwnerID, alice.ID)
+	}
+
+	// Foreign data and empty targets are rejected for a client policy.
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/policies", aliceToken, map[string]any{
+		"owner_id": alice.ID, "name": "foreign", "site_ids": []int64{bobSite.ID},
+		"db_ids": []int64{}, "schedule": "0 3 * * *",
+	})
+	if code != http.StatusBadRequest || !strings.Contains(string(data), "does not belong") {
+		t.Fatalf("alice foreign site = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/policies", aliceToken, map[string]any{
+		"owner_id": alice.ID, "name": "foreign-db", "site_ids": []int64{},
+		"db_ids": []int64{bobDB.ID}, "schedule": "0 3 * * *",
+	})
+	if code != http.StatusBadRequest || !strings.Contains(string(data), "does not belong") {
+		t.Fatalf("alice foreign db = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/policies", aliceToken, map[string]any{
+		"owner_id": alice.ID, "name": "empty", "site_ids": []int64{}, "db_ids": []int64{},
+		"schedule": "0 3 * * *",
+	})
+	if code != http.StatusBadRequest || !strings.Contains(string(data), "at least one") {
+		t.Fatalf("alice empty targets = %d: %s", code, data)
+	}
+	// An admin policy also requires at least one target and a valid owner.
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/policies", admin, map[string]any{
+		"owner_id": adminUser.ID, "name": "empty-admin", "site_ids": []int64{}, "db_ids": []int64{},
+		"schedule": "0 3 * * *",
+	})
+	if code != http.StatusBadRequest || !strings.Contains(string(data), "at least one") {
+		t.Fatalf("admin empty targets = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/policies", admin, map[string]any{
+		"name": "no-owner", "site_ids": []int64{aliceSite.ID}, "db_ids": []int64{},
+		"schedule": "0 3 * * *",
+	})
+	if code != http.StatusBadRequest || !strings.Contains(string(data), "owner_id") {
+		t.Fatalf("admin missing owner = %d: %s", code, data)
+	}
+	// Client-owned policies are limited to that client's data on update too.
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/policies", admin, map[string]any{
+		"owner_id": alice.ID, "name": "alice-for-bob", "site_ids": []int64{bobSite.ID},
+		"db_ids": []int64{}, "schedule": "0 3 * * *",
+	})
+	if code != http.StatusBadRequest || !strings.Contains(string(data), "does not belong") {
+		t.Fatalf("admin client-owned foreign site = %d: %s", code, data)
+	}
+
+	// A policy owned by the admin may span every user's sites and databases.
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/policies", admin, map[string]any{
+		"owner_id": adminUser.ID, "name": "global-admin",
+		"site_ids": []int64{aliceSite.ID, bobSite.ID},
+		"db_ids":   []int64{aliceDB.ID, bobDB.ID},
+		"schedule": "0 4 * * *",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("admin global policy = %d: %s", code, data)
+	}
+	var adminPolicy store.BackupPolicy
+	if err := json.Unmarshal(data, &adminPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if adminPolicy.OwnerID != adminUser.ID || len(adminPolicy.SiteIDs) != 2 || len(adminPolicy.DBIDs) != 2 {
+		t.Fatalf("admin policy = %+v", adminPolicy)
+	}
+
+	// Alice can update, run and delete her own policy, but not Bob's policy.
+	code, data = env.request(t, http.MethodPatch, "/api/v1/backups/policies/"+itoa(alicePolicy.ID), aliceToken,
+		map[string]any{"name": "alice-updated", "schedule": "0 5 * * *"})
+	if code != http.StatusOK || !strings.Contains(string(data), "alice-updated") {
+		t.Fatalf("alice update policy = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodPatch, "/api/v1/backups/policies/"+itoa(alicePolicy.ID), aliceToken,
+		map[string]any{"site_ids": []int64{bobSite.ID}})
+	if code != http.StatusBadRequest || !strings.Contains(string(data), "does not belong") {
+		t.Fatalf("alice patch foreign site = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/run", aliceToken,
+		map[string]any{"policy_id": alicePolicy.ID})
+	if code != http.StatusAccepted {
+		t.Fatalf("alice run own policy = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodPatch, "/api/v1/backups/policies/"+itoa(adminPolicy.ID), aliceToken,
+		map[string]any{"name": "hijack"})
+	if code != http.StatusNotFound {
+		t.Fatalf("alice update admin policy = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodPost, "/api/v1/backups/run", aliceToken,
+		map[string]any{"policy_id": adminPolicy.ID})
+	if code != http.StatusNotFound {
+		t.Fatalf("alice run admin policy = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodDelete, "/api/v1/backups/policies/"+itoa(adminPolicy.ID), aliceToken, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("alice delete admin policy = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodGet, "/api/v1/backups/policies", bobToken, nil)
+	if code != http.StatusOK || strings.Contains(string(data), "alice-updated") || strings.Contains(string(data), "global-admin") {
+		t.Fatalf("bob sees foreign policies = %d: %s", code, data)
+	}
+	code, data = env.request(t, http.MethodDelete, "/api/v1/backups/policies/"+itoa(alicePolicy.ID), aliceToken, nil)
+	if code != http.StatusNoContent {
+		t.Fatalf("alice delete own policy = %d: %s", code, data)
 	}
 }
 

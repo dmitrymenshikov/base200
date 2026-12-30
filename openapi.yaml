@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Base200 API
-  version: 0.5.2
+  version: 0.6.0
   description: |
     Base200 REST API. All routes exist on both listeners:
 
@@ -2172,7 +2172,7 @@ paths:
                 type: array
                 items: {$ref: '#/components/schemas/BackupPolicy'}
     post:
-      summary: Create a backup policy (admin)
+      summary: Create a backup policy (clients create own; admin chooses the owner)
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -2201,7 +2201,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/BackupPolicy'}
     patch:
-      summary: Update a backup policy (admin)
+      summary: Update a backup policy (own policy for non-admin)
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -2215,14 +2215,14 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/BackupPolicy'}
     delete:
-      summary: Delete a backup policy (admin)
+      summary: Delete a backup policy (own policy for non-admin)
       security: [{bearerAuth: []}]
       responses:
         '204':
           description: Deleted
   /api/v1/backups:
     get:
-      summary: List backup archives (admin)
+      summary: List backup archives (admin sees all, users see their own)
       security: [{bearerAuth: []}]
       parameters:
         - name: policy_id
@@ -2238,7 +2238,7 @@ paths:
                 items: {$ref: '#/components/schemas/Backup'}
   /api/v1/backups/archive/{id}/download:
     get:
-      summary: Download a finished archive as an octet-stream (admin)
+      summary: Download a finished archive as an octet-stream (own archive for non-admin)
       security: [{bearerAuth: []}]
       parameters:
         - name: id
@@ -2266,7 +2266,7 @@ paths:
         '404': {description: Backup not found}
   /api/v1/backups/run:
     post:
-      summary: Run a backup policy via Job (admin)
+      summary: Run a backup policy via Job (own policy for non-admin)
       security: [{bearerAuth: []}]
       requestBody:
         required: true

@@ -25,12 +25,12 @@ No paid control panel, no external licence server, no hidden dependencies. It in
 
 ## Operating Context
 
-Ubuntu 24+ only; current version `0.5.2`; installer `curl -fsSL https://base200.ru/install.sh | sudo bash`; admin panel on port 8888 over https with a self-signed certificate; core state in SQLite; root helper for privileged operations. The product is explicitly in development and must not be presented as production-ready.
+Ubuntu 24+ only; current version `0.6.0`; installer `curl -fsSL https://base200.ru/install.sh | sudo bash`; admin panel on port 8888 over https with a self-signed certificate; core state in SQLite; root helper for privileged operations. The product is explicitly in development and must not be presented as production-ready.
 
 ## Capabilities and Constraints
 
 - Real capabilities: sites/PHP presets, databases, SFTP, SSL, backups with rotation and download, services, monitoring, web features, security, cron, audit, jobs, settings, diagnostics, self-service password change.
-- The site must keep the dev-only warning, the `0.5.2` version, the install command, and the Ubuntu 24+ requirement.
+- The site must keep the dev-only warning, the `0.6.0` version, the install command, and the Ubuntu 24+ requirement.
 - No Windows or macOS builds exist; no production claims, testimonials, customers, pricing, or benchmarks may be invented.
 - Proof material is real: 41 browser-captured panel screens in `templates/screens/`, plus `README.md` and the working panel itself.
 - Undecided: which single screen leads the showcase; resolved during surface design from the real catalog.
