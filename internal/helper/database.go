@@ -208,15 +208,13 @@ func (s *Server) executePostgresDatabase(p map[string]string) Response {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
-		out, err := exec.Command("/usr/sbin/runuser", "-u", "postgres", "--",
-			"/usr/bin/pg_dump", "--no-owner", "--no-privileges", database).Output()
+		cmd := lowPriorityCommand("/usr/sbin/runuser", "-u", "postgres", "--",
+			"/usr/bin/pg_dump", "--no-owner", "--no-privileges", database)
+		size, err := streamCommandToFile(cmd, path)
 		if err != nil {
-			return Response{OK: false, Error: strings.TrimSpace(string(err.Error()))}
-		}
-		if err := os.WriteFile(path, out, 0o640); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
-		return Response{OK: true, Data: map[string]string{"path": path, "size": strconv.Itoa(len(out))}}
+		return Response{OK: true, Data: map[string]string{"path": path, "size": strconv.FormatInt(size, 10)}}
 
 	case "size":
 		// Read-only size query. The identifier is validated above and the SQL
@@ -399,14 +397,12 @@ func (s *Server) executeMySQLDatabase(p map[string]string) Response {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
-		out, err := exec.Command(dumpBin, "--no-tablespaces", "--single-transaction", database).Output()
+		cmd := lowPriorityCommand(dumpBin, "--no-tablespaces", "--single-transaction", "--quick", database)
+		size, err := streamCommandToFile(cmd, path)
 		if err != nil {
-			return Response{OK: false, Error: strings.TrimSpace(string(out))}
-		}
-		if err := os.WriteFile(path, out, 0o640); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
-		return Response{OK: true, Data: map[string]string{"path": path, "size": strconv.Itoa(len(out))}}
+		return Response{OK: true, Data: map[string]string{"path": path, "size": strconv.FormatInt(size, 10)}}
 
 	case "size":
 		// Fixed aggregate query; only a validated identifier is interpolated.

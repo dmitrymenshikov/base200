@@ -136,7 +136,13 @@ func (m *Manager) execute(ctx context.Context, id int64) {
 		m.log.Warn("mark job running", "id", id, "error", err)
 		return
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	timeout := 30 * time.Minute
+	switch j.Type {
+	case "backup.run", "backup.restore", "panel.backup":
+		// Backups run at low CPU/IO priority and may legitimately take hours.
+		timeout = 12 * time.Hour
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	runCtx = context.WithValue(runCtx, jobIDContextKey{}, id)
 	result, runErr := safeRun(runCtx, handler, j.Payload)

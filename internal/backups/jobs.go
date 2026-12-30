@@ -128,6 +128,13 @@ func RegisterJobs(jm *jobs.Manager, st *store.Store, h Helper, log *slog.Logger)
 		// FR-15.6: db_ids are real targets now. A dump failure fails the whole
 		// policy instead of silently producing an incomplete archive.
 		var dumps []string
+		defer func() {
+			// The dumps are part of the archive only on success; never leave
+			// plain SQL files behind after failures either.
+			for _, dump := range dumps {
+				_ = h.RemovePath(dump, false)
+			}
+		}()
 		for _, id := range policy.DBIDs {
 			db, err := st.GetDatabaseByID(ctx, id)
 			if err != nil {
@@ -156,11 +163,6 @@ func RegisterJobs(jm *jobs.Manager, st *store.Store, h Helper, log *slog.Logger)
 		}
 		if _, err := st.DB.ExecContext(ctx, `UPDATE backups SET path = ? WHERE id = ?`, path, backup.ID); err != nil {
 			return "", err
-		}
-		// The dumps are part of the archive now; plain SQL files must not stay
-		// behind in the backup directory.
-		for _, dump := range dumps {
-			_ = h.RemovePath(dump, false)
 		}
 		rotateBackups(ctx, st, h, log, policy.ID, policy.Retention)
 		log.Info("backup created", "policy", policy.Name, "id", backup.ID, "dumps", len(dumps),

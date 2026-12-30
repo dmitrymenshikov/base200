@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -474,30 +473,6 @@ func panelArchiveArgs(tarPath string, stagedPanel bool) []string {
 		args = append(args, entry.path)
 	}
 	return args
-}
-
-// gzipFile writes a standard gzip stream; the result opens with any tar/gzip
-// tool. The caller removes src afterwards.
-func gzipFile(src, dst string, level int) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	zw, err := gzip.NewWriterLevel(out, level)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(zw, in); err != nil {
-		_ = zw.Close()
-		return err
-	}
-	return zw.Close()
 }
 
 // gunzipFile extracts a gzip stream into dst.
@@ -1437,115 +1412,7 @@ func (s *Server) execute(req Request) Response {
 		}
 		return Response{OK: true, Data: map[string]string{"output": string(out)}}
 	case OpBackupCreate:
-		kind := req.Params["kind"]
-		if kind != "sites" && kind != "panel" {
-			return Response{OK: false, Error: "backup kind must be sites or panel"}
-		}
-		name := req.Params["name"]
-		if err := ValidateBackupName(name); err != nil {
-			return Response{OK: false, Error: err.Error()}
-		}
-		dir := fmt.Sprintf("/var/lib/base200/backups/%s/%d", name, time.Now().UnixNano())
-		if err := os.MkdirAll(dir, 0o750); err != nil {
-			return Response{OK: false, Error: err.Error()}
-		}
-		// base200d (the API reader) runs as the base200 user. Give it group
-		// access to the archive directory so downloads can stream the file.
-		if err := os.Chown(dir, 0, s.gid); err != nil {
-			return Response{OK: false, Error: err.Error()}
-		}
-		tarPath := filepath.Join(dir, "data.tar")
-		var args []string
-		var stageDir string
-		var stagedPanel bool
-		if kind == "panel" {
-			// VACUUM INTO yields a consistent snapshot without interrupting
-			// the live database; panel.db and master.key are included too.
-			var err error
-			stageDir, err = os.MkdirTemp("", "base200-panel-snap-")
-			if err != nil {
-				return Response{OK: false, Error: err.Error()}
-			}
-			defer os.RemoveAll(stageDir)
-			if err := snapshotCoreDB(stageDir); err != nil {
-				return Response{OK: false, Error: "snapshot core db: " + err.Error()}
-			}
-			stagedPanel, err = snapshotPanelDB(stageDir)
-			if err != nil {
-				return Response{OK: false, Error: "snapshot panel db: " + err.Error()}
-			}
-			args = panelArchiveArgs(tarPath, stagedPanel)
-		} else {
-			args = []string{"-C", "/var/www", "-cf", tarPath}
-			for _, raw := range strings.Split(req.Params["sites"], ",") {
-				item := strings.TrimSpace(raw)
-				if item == "" {
-					continue
-				}
-				if err := ValidateBackupTarget(item); err != nil {
-					return Response{OK: false, Error: err.Error()}
-				}
-				args = append(args, item)
-			}
-			if len(args) == 3 {
-				return Response{OK: false, Error: "no sites selected"}
-			}
-			// Database dumps live outside /var/www; include them in the same
-			// archive with an explicit -C / for their validated paths.
-			for _, raw := range strings.Split(req.Params["dumps"], ",") {
-				dump := strings.TrimSpace(raw)
-				if dump == "" {
-					continue
-				}
-				if err := ValidateDBDumpPath(dump); err != nil {
-					return Response{OK: false, Error: err.Error()}
-				}
-				args = append(args, "-C", "/", strings.TrimPrefix(filepath.Clean(dump), "/"))
-			}
-		}
-		out, err := exec.Command("/bin/tar", args...).CombinedOutput()
-		if err != nil {
-			return Response{OK: false, Error: strings.TrimSpace(string(out))}
-		}
-		if kind == "panel" {
-			members := []string{"var/lib/base200/base200.db"}
-			if stagedPanel {
-				members = append(members, "var/lib/base200/panel.db")
-			}
-			appendArgs := append([]string{"-C", stageDir, "-rf", tarPath}, members...)
-			out, err = exec.Command("/bin/tar", appendArgs...).CombinedOutput()
-			if err != nil {
-				return Response{OK: false, Error: strings.TrimSpace(string(out))}
-			}
-		}
-		level, err := strconv.Atoi(req.Params["compression_level"])
-		if err != nil || level < 1 || level > 9 {
-			level = 3
-		}
-		archive := tarPath + ".gz"
-		if err := gzipFile(tarPath, archive, level); err != nil {
-			return Response{OK: false, Error: err.Error()}
-		}
-		_ = os.Remove(tarPath)
-		_ = os.Chown(archive, 0, s.gid)
-		_ = os.Chmod(archive, 0o640)
-		f, err := os.Open(archive)
-		if err != nil {
-			return Response{OK: false, Error: err.Error()}
-		}
-		hasher := sha256.New()
-		size, copyErr := io.Copy(hasher, f)
-		closeErr := f.Close()
-		if copyErr != nil {
-			return Response{OK: false, Error: copyErr.Error()}
-		}
-		if closeErr != nil {
-			return Response{OK: false, Error: closeErr.Error()}
-		}
-		sum := fmt.Sprintf("%x", hasher.Sum(nil))
-		return Response{OK: true, Data: map[string]string{
-			"path": archive, "size": strconv.FormatInt(size, 10), "checksum": sum,
-		}}
+		return s.opBackupCreate(req.Params)
 	case OpBackupRestore:
 		path := req.Params["path"]
 		dumps, err := s.restoreSiteBackup(req.Params["kind"], path)

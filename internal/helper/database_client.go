@@ -29,7 +29,7 @@ func (c *Client) Database(action, engine, name, user, password, database string,
 func (c *Client) DatabaseDump(database, engine, path string) (string, error) {
 	resp, err := c.CallLong(OpDatabase, map[string]string{
 		"action": "dump", "engine": engine, "database": database, "path": path,
-	}, 10*time.Minute)
+	}, 12*time.Hour)
 	if err != nil {
 		return "", err
 	}
@@ -40,7 +40,7 @@ func (c *Client) DatabaseDump(database, engine, path string) (string, error) {
 func (c *Client) DatabaseRestore(database, engine, path string) error {
 	_, err := c.CallLong(OpDatabase, map[string]string{
 		"action": "restore", "engine": engine, "database": database, "path": path,
-	}, 10*time.Minute)
+	}, 12*time.Hour)
 	return err
 }
 

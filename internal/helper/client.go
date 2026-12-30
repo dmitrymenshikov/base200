@@ -262,7 +262,7 @@ func (c *Client) BackupCreate(kind, name, sites, dumps string, compressionLevel 
 	resp, err := c.CallLong(OpBackupCreate, map[string]string{
 		"kind": kind, "name": name, "sites": sites, "dumps": dumps,
 		"compression_level": strconv.Itoa(compressionLevel),
-	}, 10*time.Minute)
+	}, 12*time.Hour)
 	if err != nil {
 		return "", 0, "", err
 	}
@@ -276,7 +276,7 @@ func (c *Client) BackupCreate(kind, name, sites, dumps string, compressionLevel 
 func (c *Client) BackupRestore(kind, path string) ([]string, error) {
 	resp, err := c.CallLong(OpBackupRestore, map[string]string{
 		"kind": kind, "path": path,
-	}, 10*time.Minute)
+	}, 12*time.Hour)
 	if err != nil {
 		return nil, err
 	}
