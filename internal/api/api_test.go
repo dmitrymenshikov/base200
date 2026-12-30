@@ -1417,8 +1417,13 @@ func TestBackupsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	site, err := env.store.CreateSite(context.Background(), "demo", "demo.example", nil,
+		"/var/www/users/admin/sites/demo", "php", "8.4", "index.php", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, data := env.request(t, http.MethodPost, "/api/v1/backups/policies", "", map[string]any{
-		"owner_id": 1, "name": "daily", "site_ids": []int64{}, "db_ids": []int64{db.ID},
+		"owner_id": 1, "name": "daily", "site_ids": []int64{site.ID}, "db_ids": []int64{db.ID},
 		"schedule": "0 3 * * *",
 	})
 	if code != http.StatusCreated {
@@ -1433,9 +1438,30 @@ func TestBackupsAPI(t *testing.T) {
 	if code != http.StatusAccepted {
 		t.Fatalf("run = %d: %s", code, data)
 	}
+	// One queued record per selected site and database appears immediately.
 	code, data = env.request(t, http.MethodGet, "/api/v1/backups", "", nil)
 	if code != http.StatusOK || !strings.HasPrefix(string(data), "[") {
 		t.Fatalf("backups = %d %s", code, data)
+	}
+	var queued []store.Backup
+	if err := json.Unmarshal(data, &queued); err != nil {
+		t.Fatal(err)
+	}
+	if len(queued) != 2 {
+		t.Fatalf("queued backups = %+v", queued)
+	}
+	targets := map[string]store.Backup{}
+	for _, b := range queued {
+		if b.Status != "queued" {
+			t.Fatalf("backup status = %q, want queued", b.Status)
+		}
+		targets[b.TargetType] = b
+	}
+	if b, ok := targets["site"]; !ok || b.TargetID != site.ID || b.Name != "demo.example" {
+		t.Fatalf("site backup = %+v", b)
+	}
+	if b, ok := targets["database"]; !ok || b.TargetID != db.ID || b.Name != "daily_db" {
+		t.Fatalf("database backup = %+v", b)
 	}
 	code, data = env.request(t, http.MethodPost, "/api/v1/system/backups", "", nil)
 	if code != http.StatusAccepted {

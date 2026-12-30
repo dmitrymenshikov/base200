@@ -22,12 +22,14 @@ type BackupPolicy struct {
 	CreatedAt        string  `json:"created_at"`
 }
 
-// Backup is one finished or running archive.
+// Backup is one finished, running or queued archive.
 type Backup struct {
 	ID         int64  `json:"id"`
 	PolicyID   int64  `json:"policy_id"`
 	Kind       string `json:"kind"`
 	Name       string `json:"name"`
+	TargetType string `json:"target_type"`
+	TargetID   int64  `json:"target_id"`
 	Path       string `json:"path"`
 	SizeBytes  int64  `json:"size_bytes"`
 	Checksum   string `json:"checksum"`
@@ -36,6 +38,9 @@ type Backup struct {
 	CreatedAt  string `json:"created_at"`
 	FinishedAt string `json:"finished_at"`
 }
+
+const backupColumns = `id, policy_id, kind, name, target_type, target_id, path, size_bytes, checksum, status, error, created_at, finished_at`
+const backupColumnsAliased = `b.id, b.policy_id, b.kind, b.name, b.target_type, b.target_id, b.path, b.size_bytes, b.checksum, b.status, b.error, b.created_at, b.finished_at`
 
 func scanPolicy(row *sql.Row) (*BackupPolicy, error) {
 	var p BackupPolicy
@@ -148,10 +153,28 @@ func (s *Store) CreateBackup(ctx context.Context, policyID int64, kind, name, pa
 	return s.GetBackup(ctx, id)
 }
 
-func scanBackup(row *sql.Row) (*Backup, error) {
+// CreateQueuedBackup registers one pending backup of a specific site or
+// database. The row exists before the worker starts so the operator sees the
+// queued status immediately.
+func (s *Store) CreateQueuedBackup(ctx context.Context, policyID int64, kind, name, targetType string, targetID int64) (*Backup, error) {
+	res, err := s.DB.ExecContext(ctx,
+		`INSERT INTO backups (policy_id, kind, name, target_type, target_id, status)
+		 VALUES (?, ?, ?, ?, ?, 'queued')`,
+		policyID, kind, name, targetType, targetID)
+	if err != nil {
+		return nil, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	return s.GetBackup(ctx, id)
+}
+
+func scanBackupRow(scan func(...any) error) (*Backup, error) {
 	var b Backup
-	err := row.Scan(&b.ID, &b.PolicyID, &b.Kind, &b.Name, &b.Path, &b.SizeBytes,
-		&b.Checksum, &b.Status, &b.Error, &b.CreatedAt, &b.FinishedAt)
+	err := scan(&b.ID, &b.PolicyID, &b.Kind, &b.Name, &b.TargetType, &b.TargetID,
+		&b.Path, &b.SizeBytes, &b.Checksum, &b.Status, &b.Error, &b.CreatedAt, &b.FinishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -163,14 +186,13 @@ func scanBackup(row *sql.Row) (*Backup, error) {
 
 // GetBackup returns one backup.
 func (s *Store) GetBackup(ctx context.Context, id int64) (*Backup, error) {
-	return scanBackup(s.DB.QueryRowContext(ctx,
-		`SELECT id, policy_id, kind, name, path, size_bytes, checksum, status, error, created_at, finished_at
-		 FROM backups WHERE id = ?`, id))
+	return scanBackupRow(s.DB.QueryRowContext(ctx,
+		`SELECT `+backupColumns+` FROM backups WHERE id = ?`, id).Scan)
 }
 
 // ListBackups returns newest backups first (0 = all).
 func (s *Store) ListBackups(ctx context.Context, policyID int64) ([]Backup, error) {
-	query := `SELECT id, policy_id, kind, name, path, size_bytes, checksum, status, error, created_at, finished_at FROM backups`
+	query := `SELECT ` + backupColumns + ` FROM backups`
 	args := []any{}
 	if policyID != 0 {
 		query += ` WHERE policy_id = ?`
@@ -184,12 +206,11 @@ func (s *Store) ListBackups(ctx context.Context, policyID int64) ([]Backup, erro
 	defer rows.Close()
 	var out []Backup
 	for rows.Next() {
-		var b Backup
-		if err := rows.Scan(&b.ID, &b.PolicyID, &b.Kind, &b.Name, &b.Path, &b.SizeBytes,
-			&b.Checksum, &b.Status, &b.Error, &b.CreatedAt, &b.FinishedAt); err != nil {
+		b, err := scanBackupRow(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, b)
+		out = append(out, *b)
 	}
 	return out, rows.Err()
 }
@@ -198,8 +219,7 @@ func (s *Store) ListBackups(ctx context.Context, policyID int64) ([]Backup, erro
 // one user (policyID 0 = all of that user's policies). Client operators only
 // ever see backups of their own policies.
 func (s *Store) ListBackupsForOwner(ctx context.Context, ownerID, policyID int64) ([]Backup, error) {
-	query := `SELECT b.id, b.policy_id, b.kind, b.name, b.path, b.size_bytes, b.checksum,
-		b.status, b.error, b.created_at, b.finished_at
+	query := `SELECT ` + backupColumnsAliased + `
 		FROM backups b JOIN backup_policies p ON p.id = b.policy_id
 		WHERE p.owner_id = ?`
 	args := []any{ownerID}
@@ -215,12 +235,11 @@ func (s *Store) ListBackupsForOwner(ctx context.Context, ownerID, policyID int64
 	defer rows.Close()
 	var out []Backup
 	for rows.Next() {
-		var b Backup
-		if err := rows.Scan(&b.ID, &b.PolicyID, &b.Kind, &b.Name, &b.Path, &b.SizeBytes,
-			&b.Checksum, &b.Status, &b.Error, &b.CreatedAt, &b.FinishedAt); err != nil {
+		b, err := scanBackupRow(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, b)
+		out = append(out, *b)
 	}
 	return out, rows.Err()
 }
@@ -238,6 +257,19 @@ func (s *Store) BackupOwner(ctx context.Context, backupID int64) (int64, error) 
 	return owner, nil
 }
 
+// StartBackup moves a queued backup to running before work begins.
+func (s *Store) StartBackup(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx,
+		`UPDATE backups SET status = 'running', error = '', finished_at = '' WHERE id = ?`, id)
+	return err
+}
+
+// SetBackupPath stores the archive location once it is known.
+func (s *Store) SetBackupPath(ctx context.Context, id int64, path string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE backups SET path = ? WHERE id = ?`, path, id)
+	return err
+}
+
 // FinishBackup records the final state of a backup.
 func (s *Store) FinishBackup(ctx context.Context, id int64, size int64, checksum, status, errMsg string) error {
 	_, err := s.DB.ExecContext(ctx,
@@ -246,17 +278,51 @@ func (s *Store) FinishBackup(ctx context.Context, id int64, size int64, checksum
 	return err
 }
 
+// RecoverInterruptedBackups marks backups left queued or running by a crash or
+// restart as failed. Jobs that are still queued re-activate their records when
+// they actually start, so nothing stays stuck in an active state.
+func (s *Store) RecoverInterruptedBackups(ctx context.Context) (int64, error) {
+	res, err := s.DB.ExecContext(ctx,
+		`UPDATE backups SET status = 'failed', error = ?, finished_at = ?
+		 WHERE status IN ('queued', 'running')`, "interrupted by daemon restart", nowUTC())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // BackupForPrune is the minimum data needed to rotate old archives.
 type BackupForPrune struct {
 	ID   int64
 	Path string
 }
 
-// ListBackupsForPrune returns all archives of a policy, newest first, so the
-// job can keep the configured number of copies and remove the rest.
+// ListBackupsForPrune returns all archives of a policy, newest first.
 func (s *Store) ListBackupsForPrune(ctx context.Context, policyID int64) ([]BackupForPrune, error) {
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT id, path FROM backups WHERE policy_id = ? ORDER BY id DESC`, policyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BackupForPrune
+	for rows.Next() {
+		var item BackupForPrune
+		if err := rows.Scan(&item.ID, &item.Path); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// ListBackupsForPruneTarget returns finished archives of one target within a
+// policy, newest first, so retention is applied per site and per database.
+func (s *Store) ListBackupsForPruneTarget(ctx context.Context, policyID int64, targetType string, targetID int64) ([]BackupForPrune, error) {
+	rows, err := s.DB.QueryContext(ctx,
+		`SELECT id, path FROM backups
+		 WHERE policy_id = ? AND target_type = ? AND target_id = ? AND status = 'done' AND path != ''
+		 ORDER BY id DESC`, policyID, targetType, targetID)
 	if err != nil {
 		return nil, err
 	}
@@ -281,20 +347,18 @@ func (s *Store) DeleteBackup(ctx context.Context, id int64) error {
 // ListPolicyBackups returns every archive of a policy without the UI limit.
 func (s *Store) ListPolicyBackups(ctx context.Context, policyID int64) ([]Backup, error) {
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT id, policy_id, kind, name, path, size_bytes, checksum, status, error, created_at, finished_at
-		 FROM backups WHERE policy_id = ? ORDER BY id DESC`, policyID)
+		`SELECT `+backupColumns+` FROM backups WHERE policy_id = ? ORDER BY id DESC`, policyID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Backup
 	for rows.Next() {
-		var b Backup
-		if err := rows.Scan(&b.ID, &b.PolicyID, &b.Kind, &b.Name, &b.Path, &b.SizeBytes,
-			&b.Checksum, &b.Status, &b.Error, &b.CreatedAt, &b.FinishedAt); err != nil {
+		b, err := scanBackupRow(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, b)
+		out = append(out, *b)
 	}
 	return out, rows.Err()
 }

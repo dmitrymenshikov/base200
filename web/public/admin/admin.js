@@ -17,6 +17,7 @@
     initAutoSubmit();
     initSiteSizes();
     initJobPolling();
+    initAutoRefresh();
     initSysLoad();
     initEolConfirm();
     initFeatureDialog();
@@ -238,6 +239,18 @@
         });
     }
     tick();
+  }
+
+  // Backup list pages with queued/running records reload periodically so the
+  // per-site and per-database statuses update without manual refreshes.
+  function initAutoRefresh() {
+    var el = document.querySelector('[data-auto-refresh]');
+    if (!el) return;
+    var delay = parseInt(el.getAttribute('data-auto-refresh') || '5000', 10);
+    if (!delay || delay < 1000) delay = 5000;
+    window.setTimeout(function () {
+      window.location.reload();
+    }, delay);
   }
 
   // Active jobs are polled in place: no location.reload(), no lost form state.

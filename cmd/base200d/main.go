@@ -60,6 +60,11 @@ func main() {
 	} else if recovered > 0 {
 		log.Warn("marked interrupted jobs as failed", "count", recovered)
 	}
+	if recovered, err := st.RecoverInterruptedBackups(context.Background()); err != nil {
+		log.Warn("recover interrupted backups", "error", err)
+	} else if recovered > 0 {
+		log.Warn("marked interrupted backups as failed", "count", recovered)
+	}
 
 	// Idempotent: system presets are seeded on every start and after updates.
 	if inserted, flagged, err := sites.SeedPresets(context.Background(), st); err != nil {

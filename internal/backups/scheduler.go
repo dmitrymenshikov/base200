@@ -2,7 +2,6 @@ package backups
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -69,8 +68,7 @@ func Run(ctx context.Context, st *store.Store, jm *jobs.Manager, log *slog.Logge
 				if t, ok := lastRun[p.ID]; ok && now.Sub(t) < 2*time.Minute {
 					continue
 				}
-				payload, _ := json.Marshal(runPayload{PolicyID: p.ID})
-				if _, err := jm.Enqueue(ctx, "backup.run", string(payload), "scheduler"); err != nil {
+				if _, err := QueueRun(ctx, st, jm, p.ID, "scheduler"); err != nil {
 					log.Warn("enqueue scheduled backup", "policy", p.Name, "error", err)
 					continue
 				}

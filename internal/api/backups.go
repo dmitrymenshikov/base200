@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dmitrymenshikov/base200/internal/backups"
 	"github.com/dmitrymenshikov/base200/internal/helper"
 	"github.com/dmitrymenshikov/base200/internal/store"
 )
@@ -423,8 +424,7 @@ func (s *Server) runBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	payload, _ := json.Marshal(map[string]int64{"policy_id": req.PolicyID})
-	job, err := s.store.CreateJob(r.Context(), "backup.run", string(payload), actor(r))
+	job, err := backups.QueueRun(r.Context(), s.store, s.jobs, req.PolicyID, actor(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -473,8 +473,7 @@ func (s *Server) panelBackup(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
 	}
-	payload := "{}"
-	job, err := s.store.CreateJob(r.Context(), "panel.backup", payload, actor(r))
+	job, err := backups.QueuePanelBackup(r.Context(), s.store, s.jobs, actor(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return

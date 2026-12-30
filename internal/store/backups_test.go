@@ -82,3 +82,49 @@ func TestBackupPolicyUpdateAndRotation(t *testing.T) {
 		t.Fatalf("after pruning = %+v", left)
 	}
 }
+
+func TestQueuedBackupTargetsAndRecovery(t *testing.T) {
+	st := openTest(t)
+	ctx := context.Background()
+	hash, _ := auth.HashPassword("password123")
+	u, _ := st.CreateUser(ctx, "bob", "", hash, "user")
+	p, err := st.CreateBackupPolicy(ctx, u.ID, "daily", []int64{1}, []int64{2}, "0 3 * * *", 2, 3, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.CreateQueuedBackup(ctx, p.ID, "user", "example.com", "site", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Status != "queued" || b.TargetType != "site" || b.TargetID != 1 {
+		t.Fatalf("queued backup = %+v", b)
+	}
+	if err := st.StartBackup(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.GetBackup(ctx, b.ID)
+	if got.Status != "running" {
+		t.Fatalf("status = %q, want running", got.Status)
+	}
+	if err := st.SetBackupPath(ctx, b.ID, "/var/lib/base200/backups/p1/1/data.tar.gz"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishBackup(ctx, b.ID, 10, "sum", "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.ListBackupsForPruneTarget(ctx, p.ID, "site", 1)
+	if err != nil || len(rows) != 1 || rows[0].Path == "" {
+		t.Fatalf("prune target rows = %+v, %v", rows, err)
+	}
+	other, err := st.CreateQueuedBackup(ctx, p.ID, "user", "db", "database", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecoverInterruptedBackups(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = st.GetBackup(ctx, other.ID)
+	if got.Status != "failed" || got.Error == "" {
+		t.Fatalf("recovered backup = %+v", got)
+	}
+}

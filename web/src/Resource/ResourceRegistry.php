@@ -281,7 +281,7 @@ final class ResourceRegistry
             'backups' => [
                 'title' => 'Бэкапы', 'group' => 'system',
                 'api' => '/api/v1/backups',
-                'columns' => ['id' => 'ID', 'name' => 'Название', 'kind' => 'Тип', 'status' => 'Статус', 'size_bytes' => 'Размер', 'checksum' => 'SHA-256', 'created_at' => 'Создан'],
+                'columns' => ['id' => 'ID', 'name' => 'Название', 'target_type' => 'Тип', 'status' => 'Статус', 'size_bytes' => 'Размер', 'checksum' => 'SHA-256', 'created_at' => 'Создан'],
                 'fields' => [], 'create' => false,
                 'actions' => ['policies' => 'Политики'],
             ],
@@ -304,7 +304,7 @@ final class ResourceRegistry
                         'hint' => 'Выберите периодичность; «Свое» открывает настройку по минутам и дням недели.'],
                     ['name' => 'retention', 'label' => 'Количество копий', 'type' => 'select', 'half' => true,
                         'options' => array_combine(range(1, 10), range(1, 10)),
-                        'hint' => 'Сколько последних архивов хранить. Старые архивы сверх лимита удаляются автоматически. По умолчанию 7.'],
+                        'hint' => 'Сколько последних архивов хранить для каждого сайта и базы данных. Старые архивы сверх лимита удаляются автоматически. По умолчанию 7.'],
                     ['name' => 'compression_level', 'label' => 'Степень сжатия', 'type' => 'select', 'half' => true,
                         'options' => [
                             1 => '1 — минимальное (быстрее всего)',

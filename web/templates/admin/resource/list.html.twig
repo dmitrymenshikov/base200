@@ -83,6 +83,12 @@
     <div class="note note--info">{{ definition.hint }}</div>
   {% endif %}
 
+  {% if backupsActive|default(false) %}
+    <div class="note note--info" data-auto-refresh="5000">
+      Резервное копирование выполняется… <span>Статус обновится автоматически.</span>
+    </div>
+  {% endif %}
+
   {% if oneTimeSecret is not null and oneTimeSecret.rows|default({}) is not empty %}
     <div class="flash flash--info paths-flash" role="status">
       <strong>{{ oneTimeSecret.title|default('Секрет') }}</strong>
@@ -235,6 +241,16 @@
                         {{ value|b200_size }}
                       {%- elseif key == 'checksum' and value|default('') != '' -%}
                         <code title="{{ value }}">{{ (value ~ '')|slice(0, 12) }}…</code>
+                      {%- elseif section == 'backups' and key == 'target_type' -%}
+                        {% if value == 'site' %}Сайт
+                        {% elseif value == 'database' %}База данных
+                        {% elseif value == 'panel' or row.kind|default('') == 'panel' %}Панель
+                        {% elseif row.kind|default('') == 'user' %}Архив политики
+                        {% else %}{{ value }}{% endif %}
+                      {%- elseif section == 'backups' and key == 'status' -%}
+                        {% set tone = value in ['done', 'ok'] ? 'ok' : (value in ['failed', 'error'] ? 'dn' : (value in ['queued', 'running', 'pending'] ? 'wn' : 'muted')) %}
+                        <span class="bd bd--{{ tone }}">{{ value|b200_status }}</span>
+                        {% if row.error|default('') != '' %}<div class="hint tbl-hint u-danger">{{ row.error }}</div>{% endif %}
                       {%- elseif key == 'status' -%}
                         {% set tone = value in ['active', 'done', 'ok', 'enabled'] ? 'ok' : (value in ['failed', 'error', 'revoked', 'expired', 'inactive'] ? 'dn' : (value in ['queued', 'running', 'warning', 'pending'] ? 'wn' : 'muted')) %}
                         <span class="bd bd--{{ tone }}">{{ value|b200_status }}</span>
@@ -348,15 +364,20 @@
                       {% if row.status|default('') == 'done' %}
                         <a class="btn btn--sm btn--ghost" href="{{ path('panel_backup_download', {id: row.id}) }}" download>{{ icons.action('download') }}Скачать</a>
                         {% if is_granted('ROLE_ADMIN') and row.kind|default('') != 'panel' %}
+                          {% set backupTarget = row.target_type|default('') == 'site'
+                            ? 'сайт «' ~ row.name ~ '»'
+                            : (row.target_type|default('') == 'database' ? 'базу данных «' ~ row.name ~ '»' : 'бэкап «' ~ row_label ~ '»') %}
                           <form method="post" action="{{ path('panel_resource_action', {section: 'backups', id: row.id|default(0), action: 'restore'}) }}" class="inline-form" data-submit-state>
                             <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
-                            <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Восстановить бэкап «{{ row_label }}»? Текущие данные будут перезаписаны.">{{ icons.action('restore') }}Восстановить</button>
+                            <button class="btn btn--sm btn--ghost" type="submit" data-submit-button data-confirm="Восстановить {{ backupTarget }}? Текущие данные будут перезаписаны.">{{ icons.action('restore') }}Восстановить</button>
                           </form>
                         {% endif %}
+                      {% elseif (row.status|default('')) in ['queued', 'running'] %}
+                        <span class="hint">Бэкап {{ row.status == 'queued' ? 'в очереди' : 'выполняется' }}…</span>
                       {% else %}
                         <span class="hint">Архив недоступен</span>
                       {% endif %}
-                      {% if is_granted('ROLE_ADMIN') %}
+                      {% if is_granted('ROLE_ADMIN') and (row.status|default('')) not in ['queued', 'running'] %}
                         <form method="post" action="{{ path('panel_resource_action', {section: 'backups', id: row.id|default(0), action: 'remove'}) }}" class="inline-form" data-submit-state data-confirm="Удалить бэкап «{{ row_label }}»? Архив будет удалён с диска без возможности восстановления.">
                           <input type="hidden" name="_token" value="{{ csrf_token('action') }}">
                           <button class="btn btn--sm btn--danger" type="submit" data-submit-button>{{ icons.action('delete') }}Удалить</button>

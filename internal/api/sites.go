@@ -1100,6 +1100,15 @@ func (s *Server) purgeSiteBackups(ctx context.Context, siteID int64, dbIDs []int
 		backups, err := s.store.ListPolicyBackups(ctx, p.ID)
 		if err == nil {
 			for _, b := range backups {
+				// Per-target archives of other sites/databases in the same
+				// policy stay intact. Legacy combined archives have no target
+				// metadata and are removed with the deleted target.
+				if b.TargetType == "site" && b.TargetID != siteID {
+					continue
+				}
+				if b.TargetType == "database" && !removedDBs[b.TargetID] {
+					continue
+				}
 				if b.Path != "" && s.helper != nil {
 					if err := s.helper.BackupDelete(b.Path); err != nil {
 						s.log.Warn("delete backup archive of removed site", "backup", b.ID, "error", err)

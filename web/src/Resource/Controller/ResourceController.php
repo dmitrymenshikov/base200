@@ -154,6 +154,10 @@ final class ResourceController extends AbstractPanelController
             'tools' => 'admin/tools/list.html.twig',
             default => 'admin/resource/list.html.twig',
         };
+        $backupsActive = 'backups' === $section && [] !== array_filter(
+            $items,
+            static fn ($row): bool => \is_array($row) && \in_array((string) ($row['status'] ?? ''), ['queued', 'running'], true),
+        );
         $response = $this->render($template, [
             'active' => $section,
             'section' => $section,
@@ -195,6 +199,7 @@ final class ResourceController extends AbstractPanelController
             'canCreate' => $canCreate,
             'siteSizes' => $siteSizes,
             'quotas' => 'sites' === $section ? $this->myQuotas() : [],
+            'backupsActive' => $backupsActive,
         ]);
         // The plaintext credential never touches panel_sessions: it lives in
         // one short-lived cookie and is expired on this very response.
@@ -279,12 +284,24 @@ final class ResourceController extends AbstractPanelController
             }
         }
         $backups = [];
-        if ([] !== $policyIds) {
-            $backupsResult = $this->safeCall('GET', '/api/v1/backups');
-            foreach ($backupsResult['ok'] && \is_array($backupsResult['data']) ? $backupsResult['data'] : [] as $backup) {
-                if (\is_array($backup) && \in_array((int) ($backup['policy_id'] ?? 0), $policyIds, true)) {
+        $backupsResult = $this->safeCall('GET', '/api/v1/backups');
+        foreach ($backupsResult['ok'] && \is_array($backupsResult['data']) ? $backupsResult['data'] : [] as $backup) {
+            if (!\is_array($backup)) {
+                continue;
+            }
+            $targetType = (string) ($backup['target_type'] ?? '');
+            $targetId = (int) ($backup['target_id'] ?? 0);
+            if ('site' === $targetType) {
+                if ($targetId === $siteId) {
                     $backups[] = $backup;
                 }
+            } elseif ('database' === $targetType) {
+                if (\in_array($targetId, $boundIds, true)) {
+                    $backups[] = $backup;
+                }
+            } elseif (\in_array((int) ($backup['policy_id'] ?? 0), $policyIds, true)) {
+                // Legacy combined archives have no target metadata.
+                $backups[] = $backup;
             }
         }
 

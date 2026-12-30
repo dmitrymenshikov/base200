@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Base200 API
-  version: 0.6.4
+  version: 0.6.5
   description: |
     Base200 REST API. All routes exist on both listeners:
 
@@ -662,7 +662,7 @@ components:
           type: array
           items: {type: integer, format: int64}
         schedule: {type: string, example: "0 3 * * *"}
-        retention: {type: integer, description: Number of archives to keep}
+        retention: {type: integer, description: Number of archives to keep per target (site or database)}
         compression_level: {type: integer, minimum: 1, maximum: 9, default: 3}
         format: {type: string, example: tar.gz}
         enabled: {type: boolean}
@@ -706,10 +706,12 @@ components:
         policy_id: {type: integer, format: int64}
         kind: {type: string, enum: [user, panel]}
         name: {type: string}
+        target_type: {type: string, enum: [site, database, panel, '']}
+        target_id: {type: integer, format: int64}
         path: {type: string}
         size_bytes: {type: integer, format: int64}
         checksum: {type: string}
-        status: {type: string, enum: [running, done, failed]}
+        status: {type: string, enum: [queued, running, done, failed]}
         error: {type: string}
         created_at: {type: string, format: date-time}
         finished_at: {type: string}
@@ -2266,7 +2268,7 @@ paths:
         '404': {description: Backup not found}
   /api/v1/backups/run:
     post:
-      summary: Run a backup policy via Job (own policy for non-admin)
+      summary: Run a backup policy via Job; one queued backup record is created per site and database (own policy for non-admin)
       security: [{bearerAuth: []}]
       requestBody:
         required: true
